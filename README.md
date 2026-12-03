@@ -1,6 +1,6 @@
-# Gestionale Giardiniere
+# Gestionale El Giardinee
 
-Web app per una piccola ditta di giardinaggio (4-6 operai): agenda dei lavori, scheda lavoro con ore, macchinari e trasferta, bollettini, timbratura e resoconto ore.
+Web app per El Giardinee SA, Cama (4-6 operai): agenda dei lavori, scheda lavoro con ore, macchinari e trasferta, bollettini, timbratura e resoconto ore.
 
 **Prototipo:** https://robyrighi.github.io/gestionale-giardiniere/
 Dati inventati (novembre e dicembre 2026), nessun collegamento al database. Con "Accesso come" si cambia ruolo: amministratore, amministrazione, operaio.
@@ -47,3 +47,7 @@ Ogni operaio ha una qualifica: Giardiniere capo, Giardiniere diplomato, Giardini
 ## Stampa ed esportazione dei bollettini
 
 Ogni bollettino si stampa o si scarica in PDF o Word (.docx); selezionandone piu' di uno si scarica un unico ZIP. I file si generano nel browser (jsPDF, JSZip), nulla viene salvato sul server. Un bollettino non approvato esce come BOZZA.
+
+## Identita' visiva
+
+Colori, caratteri (Quicksand, Mulish) e logo ripresi da elgiardinee.ch. Il logo viene letto da `logo.png` nella cartella del sito se presente, altrimenti dall'indirizzo pubblicato su elgiardinee.ch: per non dipendere da quel sito basta caricare il file `logo.png` nel repository.
