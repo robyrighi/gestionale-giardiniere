@@ -103,8 +103,11 @@ textarea{min-height:70px;resize:vertical}
 .legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;min-width:0}
 .leg{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13px;cursor:pointer}
 .leg i{width:10px;height:10px;border-radius:50%;background:var(--c)}
-.leg.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
-.leg.off{opacity:.45}
+.leg.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--surface))}
+.leg.off{opacity:.45;background:var(--surface-2)}
+.leg.off i{background:transparent;box-shadow:inset 0 0 0 2px var(--c)}
+.leg.all{font-weight:600;--c:var(--accent)}
+.leg.all.on{background:var(--accent-soft);color:var(--accent)}
 .leg.static{cursor:default}
 .leg-vac{font-size:12.5px;color:var(--muted);padding:3px 9px;border:1px dashed var(--muted);border-radius:6px}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
@@ -433,8 +436,9 @@ const jobDays = j => daysBetween(j.start, j.end);
 const onVac = (op,d) => S.vac.some(v => v.op === op && v.dal <= d && d <= v.al);
 const cliente = j => S.clienti[j.cog] || {nome:j.cog, ind:''};
 const findJob = id => S.jobs.find(j => j.id === id);
-const visOp = op => role()==='operaio' ? op===st.uid : (!st.filter || op===st.filter);
-const visJob = j => role()==='operaio' ? j.ops.includes(st.uid) : (!st.filter || j.ops.includes(st.filter));
+// st.filter: null = tutti gli operai visibili; altrimenti elenco degli operai selezionati
+const visOp = op => role()==='operaio' ? op===st.uid : (!st.filter || st.filter.includes(op));
+const visJob = j => role()==='operaio' ? j.ops.includes(st.uid) : (!st.filter || j.ops.some(o => st.filter.includes(o)));
 const pillCls = s => s.replace(' ','');
 
 function jobCost(j){
@@ -490,7 +494,7 @@ function viewAgenda(){
   let cells = '';
   for(let d = addDays(first,-dow(first)), end = addDays(last,6-dow(last)); d<=end; d = addDays(d,1)) cells += dayCell(d,first,last);
   const legend = r==='admin'
-    ? operai().map(o => `<button class="leg${st.filter===o.id?' on':''}${st.filter&&st.filter!==o.id?' off':''}" data-act="filter" data-op="${o.id}" style="--c:${o.colore}" aria-pressed="${st.filter===o.id}"><i></i>${esc(o.nome)}</button>`).join('') + '<span class="leg-vac">Vacanza</span>'
+    ? `<button class="leg all${st.filter?'':' on'}" data-act="filterall" aria-pressed="${!st.filter}">Tutti</button>` + operai().map(o => { const on = visOp(o.id); return `<button class="leg${on?' on':' off'}" data-act="filter" data-op="${o.id}" style="--c:${o.colore}" aria-pressed="${on}"><i></i>${esc(o.nome)}</button>`; }).join('') + '<span class="leg-vac">Vacanza</span>'
     : `<span class="leg static" style="--c:${me().colore}"><i></i>I miei lavori</span><span class="leg-vac">Vacanza</span>`;
   return `<section class="toolbar">
     <div class="month"><button class="icon-btn" data-act="month" data-d="-1" aria-label="Mese precedente">‹</button><h1>${MESI[st.m]} ${st.y}</h1><button class="icon-btn" data-act="month" data-d="1" aria-label="Mese successivo">›</button><button class="btn ghost sm" data-act="today">Oggi</button></div>
@@ -498,7 +502,8 @@ function viewAgenda(){
     ${r==='admin'?'<button class="btn primary" data-act="new">+ Nuovo lavoro</button>':''}
   </section>
   <div class="cal">${GG.map(g=>`<div class="cal-h">${g}</div>`).join('')}${cells}</div>
-  <p class="hint">${r==='admin'?'Clic su un operaio per filtrare. ':''}Clic su un lavoro per aprire la scheda. Bordo = primo operaio, pallini = squadra, 1/2 = giorno del lavoro, <b>!</b> = operaio assegnato ma in vacanza.</p>`;
+  ${r==='admin' && st.filter && !st.filter.length ? '<div class="warnbox">Nessun operaio selezionato: clicca sui nomi o su Tutti.</div>' : ''}
+  <p class="hint">${r==='admin'?'Clic sui nomi per mostrare o nascondere ogni operaio, anche più di uno; Tutti li mostra di nuovo. ':''}Clic su un lavoro per aprire la scheda. Bordo = primo operaio, pallini = squadra, 1/2 = giorno del lavoro, <b>!</b> = operaio assegnato ma in vacanza.</p>`;
 }
 
 function jobCard(j){
@@ -823,7 +828,13 @@ document.addEventListener('click', e => {
     case 'view': st.view = a.dataset.v; st.drawer = null; render(); window.scrollTo(0,0); break;
     case 'month': st.m += +a.dataset.d; if(st.m<0){st.m=11;st.y--;} if(st.m>11){st.m=0;st.y++;} render(); break;
     case 'today': st.y = 2026; st.m = 11; render(); break;
-    case 'filter': st.filter = st.filter===a.dataset.op ? null : a.dataset.op; render(); break;
+    case 'filter': {
+      const tutti = operai().map(o => o.id), id = a.dataset.op;
+      const cur = st.filter ? st.filter.slice() : tutti.slice();
+      const i = cur.indexOf(id); if(i >= 0) cur.splice(i,1); else cur.push(id);
+      st.filter = cur.length === tutti.length ? null : cur;
+      render(); break; }
+    case 'filterall': st.filter = null; render(); break;
     case 'job': st.drawer = {type:'job', id:a.dataset.id}; renderDrawer(); break;
     case 'new': st.drawer = {type:'new'}; renderDrawer(); setTimeout(() => document.getElementById('nf-cog')?.focus(), 30); break;
     case 'boll': st.drawer = {type:'boll', id:a.dataset.id}; renderDrawer(); break;
