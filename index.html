@@ -256,7 +256,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v2';
+const LS = 'gestionale-giardiniere-proto-v3';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -310,6 +310,7 @@ function seed(){
     Righetti:{nome:'Fam. Righetti', ind:'Via al Ponte 3, Leggia'},
     Tognola:{nome:'Casa anziani Tognola', ind:'Via Ospedale 1, San Vittore'}
   });
+  Object.values(clienti).forEach((c,i) => { c.tel = `091 000 ${pad(10+i)} ${pad((i*29+11)%100)}`; });
   // Generatore pseudo-casuale con seme fisso: stessi dati a ogni ripristino
   let semeN = 20261203;
   const rnd = () => (semeN = (semeN * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -508,8 +509,8 @@ function viewAgenda(){
 
 function jobCard(j){
   const cl = cliente(j);
-  return `<article class="jcard" style="--c:${color(j.ops[0])}"><div class="jid">${esc(j.id)}</div><strong>${esc(cl.nome)}</strong><div class="muted">${esc(cl.ind)}</div><div>${esc(j.note||'')} · ${j.dur} h stimate <span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></div>
-  <div class="jcard-a"><button class="btn sm primary" data-act="job" data-id="${esc(j.id)}">Apri scheda</button>${cl.ind?`<a class="btn sm ghost" href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">Mappa</a>`:''}</div></article>`;
+  return `<article class="jcard" style="--c:${color(j.ops[0])}"><div class="jid">${esc(j.id)}</div><strong>${esc(cl.nome)}</strong><div class="muted">${esc(cl.ind)}${cl.tel?` · Tel. ${esc(cl.tel)}`:''}</div><div>${esc(j.note||'')} · ${j.dur} h stimate <span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></div>
+  <div class="jcard-a"><button class="btn sm primary" data-act="job" data-id="${esc(j.id)}">Apri scheda</button>${cl.ind?`<a class="btn sm ghost" href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">Mappa</a>`:''}${cl.tel?`<a class="btn sm ghost" href="tel:${esc(cl.tel.replace(/\s/g,''))}">Chiama</a>`:''}</div></article>`;
 }
 function luogoOptions(jobs, sel){
   return jobs.map(j => `<option value="${esc(j.id)}" ${sel===j.id?'selected':''}>${esc(j.id)}</option>`).join('') + `<option value="Magazzino" ${sel==='Magazzino'?'selected':''}>Magazzino</option><option value="Altro">Altro…</option>`;
@@ -702,6 +703,7 @@ function drawerJob(j){
   <div class="row" style="align-items:center">${admin?`<div class="field" style="flex:0 0 180px"><label for="j-stato">Stato</label><select id="j-stato" data-id="${esc(j.id)}">${Object.entries(STATI).map(([k,l])=>`<option value="${k}" ${k===j.stato?'selected':''}>${l}</option>`).join('')}</select></div>`:`<span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span>`}</div>
   <dl class="facts">
     <dt>Luogo</dt><dd>${esc(cl.ind)||'–'}${cl.ind?` · <a href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">apri mappa</a>`:''}</dd>
+    <dt>Telefono</dt><dd>${cl.tel?`<a href="tel:${esc(cl.tel.replace(/\s/g,''))}">${esc(cl.tel)}</a>`:'–'}</dd>
     <dt>Date</dt><dd>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)} (${days.length} giorni)`:fmtD(j.start)}</dd>
     <dt>Durata stimata</dt><dd>${j.dur} h</dd>
     <dt>Squadra</dt><dd><div class="team">${j.ops.map(o=>`<span style="--c:${color(o)}"><i></i>${esc(uname(o))}</span>`).join('')}</div></dd>
@@ -736,16 +738,19 @@ function drawerJob(j){
 
 function drawerNew(){
   return `${head('Nuovo lavoro','Crea lavoro')}
-  <form id="newform" class="box">
+  <form id="newform" class="box" data-prev-start="${TODAY}">
     <div class="field"><span class="lbl">ID generato</span><div class="idprev" id="nf-id">–</div></div>
     <div class="row">
       <div class="field"><label for="nf-cog">Cognome cliente</label><input id="nf-cog" type="text" list="nf-clienti" required autocomplete="off" placeholder="Es. Rossi"><datalist id="nf-clienti">${Object.keys(S.clienti).map(k=>`<option value="${esc(k)}">`).join('')}</datalist></div>
       <div class="field"><label for="nf-nome">Nome / ragione sociale</label><input id="nf-nome" type="text" placeholder="Es. Fam. Rossi"></div>
     </div>
-    <div class="field"><label for="nf-ind">Indirizzo</label><input id="nf-ind" type="text" placeholder="Via, numero, località"></div>
+    <div class="row">
+      <div class="field" style="flex:2 1 220px"><label for="nf-ind">Indirizzo</label><input id="nf-ind" type="text" placeholder="Via, numero, località"></div>
+      <div class="field" style="flex:1 1 150px"><label for="nf-tel">Telefono</label><input id="nf-tel" type="tel" inputmode="tel" placeholder="Es. 079 123 45 67"></div>
+    </div>
     <div class="row">
       <div class="field"><label for="nf-start">Data inizio</label><input id="nf-start" type="date" required value="${TODAY}"></div>
-      <div class="field"><label for="nf-end">Data fine</label><input id="nf-end" type="date" required value="${TODAY}"></div>
+      <div class="field"><label for="nf-end">Data fine</label><input id="nf-end" type="date" required value="${TODAY}" min="${TODAY}"></div>
       <div class="field" style="flex:0 0 110px"><label for="nf-dur">Ore stimate</label><input id="nf-dur" type="number" min="0.5" step="0.5" value="4" required></div>
     </div>
     <div class="field"><span class="lbl">Squadra</span><div class="ops-pick">${operai().map(o=>`<label style="--c:${o.colore}"><input type="checkbox" name="ops" value="${o.id}" id="nf-op-${o.id}"><i></i>${esc(o.nome)}</label>`).join('')}</div></div>
@@ -767,7 +772,7 @@ function updateNewPreview(){
   const cog = cleanCog(f.querySelector('#nf-cog').value), start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
   f.querySelector('#nf-id').textContent = start && cog ? nextId(start,cog) : (start ? nextId(start,'Cognome') : '–');
   const known = S.clienti[cog];
-  if(known){ const n = f.querySelector('#nf-nome'), i = f.querySelector('#nf-ind'); if(!n.value) n.value = known.nome; if(!i.value) i.value = known.ind; }
+  if(known){ const n = f.querySelector('#nf-nome'), i = f.querySelector('#nf-ind'), t = f.querySelector('#nf-tel'); if(!n.value) n.value = known.nome; if(!i.value) i.value = known.ind; if(!t.value) t.value = known.tel || ''; }
   const ops = [...f.querySelectorAll('input[name=ops]:checked')].map(x => x.value);
   const msgs = [];
   if(start && end && end < start) msgs.push('La data di fine è prima della data di inizio.');
@@ -784,7 +789,7 @@ function drawerBoll(j){
   return `${head('Anteprima bollettino', esc(j.id))}
   <article class="paper">
     <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
-    <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div></div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
+    <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
     <table><thead><tr><th>Giornata</th><th>Squadra</th><th class="n">Ore</th></tr></thead><tbody>${byDay.map(x=>`<tr><td>${GG[dow(x.d)]} ${fmtD(x.d)}</td><td>${esc(x.ops.join(', '))}</td><td class="n">${hm(x.min)}</td></tr>`).join('')}</tbody></table>
     <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
       <tr><td>Lavoro di giardinaggio</td><td class="n">${hm(c.min)} h</td><td class="n">–</td><td class="n">${chf(c.lav)}</td></tr>
@@ -878,7 +883,7 @@ document.addEventListener('change', e => {
   if(t.id==='r-op'){ st.rOp = t.value; render(); return; }
   if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
   if(t.id==='rf-tr'){ document.getElementById('rf-km-row').hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); return; }
-  if(t.closest('#newform')){ updateNewPreview(); return; }
+  if(t.closest('#newform')){ syncDataFine(t); updateNewPreview(); return; }
   if(t.dataset.set){
     const v = parseFloat(t.value); if(isNaN(v) || v<0){ toast('Valore non valido'); return; }
     if(t.dataset.set==='tariffa') user(t.dataset.id).costo = v;
@@ -887,7 +892,18 @@ document.addEventListener('change', e => {
     save(); toast('Salvato');
   }
 });
-document.addEventListener('input', e => { if(e.target.closest('#newform')) updateNewPreview(); });
+// Nuovo lavoro: spostando la data di inizio, la data di fine si sposta dello stesso numero di giorni
+function syncDataFine(t){
+  if(t.id !== 'nf-start') return;
+  const f = t.closest('#newform'), end = f.querySelector('#nf-end'), ok = /^\d{4}-\d{2}-\d{2}$/;
+  if(!ok.test(t.value)) return;
+  const prev = ok.test(f.dataset.prevStart || '') ? f.dataset.prevStart : t.value;
+  const durata = ok.test(end.value) ? Math.max(0, Math.round((parseD(end.value) - parseD(prev)) / 864e5)) : 0;
+  end.value = addDays(t.value, durata);
+  end.min = t.value;
+  f.dataset.prevStart = t.value;
+}
+document.addEventListener('input', e => { if(e.target.closest('#newform')){ syncDataFine(e.target); updateNewPreview(); } });
 document.addEventListener('keydown', e => { if(e.key==='Escape' && st.drawer){ st.drawer = null; renderDrawer(); } });
 
 document.addEventListener('submit', e => {
@@ -917,9 +933,9 @@ document.addEventListener('submit', e => {
     if(!start || !end || end < start) problems.push('date valide');
     if(!ops.length) problems.push('almeno un operaio');
     if(problems.length){ err.textContent = 'Manca: ' + problems.join(', ') + '.'; err.hidden = false; return; }
-    const nome = f.querySelector('#nf-nome').value.trim(), ind = f.querySelector('#nf-ind').value.trim();
-    if(!S.clienti[cog]) S.clienti[cog] = {nome: nome || cog, ind};
-    else { if(nome) S.clienti[cog].nome = nome; if(ind) S.clienti[cog].ind = ind; }
+    const nome = f.querySelector('#nf-nome').value.trim(), ind = f.querySelector('#nf-ind').value.trim(), tel = f.querySelector('#nf-tel').value.trim();
+    if(!S.clienti[cog]) S.clienti[cog] = {nome: nome || cog, ind, tel};
+    else { if(nome) S.clienti[cog].nome = nome; if(ind) S.clienti[cog].ind = ind; if(tel) S.clienti[cog].tel = tel; }
     const id = nextId(start, cog);
     S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), regs:[]});
     const [y,mm] = start.split('-').map(Number); st.y = y; st.m = mm-1;
