@@ -33,3 +33,7 @@ Prima di approvare, l'amministratore vede per ogni operaio e giorno le ore scrit
 - Login con nome utente; l'indirizzo email in Supabase è interno (`<nome>@utenti.gestionale-giardiniere.ch`) e non riceve email.
 - 2FA (app Authenticator) pronto ma spento: si accende con `update public.impostazioni set valore = 1 where chiave = 'richiedi_2fa';`
 - Le chiavi segrete non sono nel repository; per il keep-alive servono i secret `SUPABASE_URL` e `SUPABASE_ANON_KEY` (chiave pubblica).
+
+## Qualifiche e tempo per persona
+
+Ogni operaio ha una qualifica: Giardiniere capo, Giardiniere diplomato, Giardiniere, Apprendista. La qualifica decide la tariffa (impostata dall'amministratore) ed e' copiata su ogni registrazione. Il tempo si inserisce per ciascun giardiniere, perche' puo' essere diverso (arrivato dopo, passato su un altro cantiere); il giardiniere capo puo' inserirlo per tutta la squadra. Il bollettino riporta per ogni giornata il numero di giardinieri, la qualifica e il tempo di ciascuno, senza nomi, e le voci di costo per qualifica.

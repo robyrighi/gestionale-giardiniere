@@ -17,7 +17,8 @@
 --  11. Interruttore 2FA e assenze lun-ven
 --  12. Approvazione dei bollettini
 --  13. Verifica ore e storico modifiche
---  14. Primo amministratore
+--  14. Qualifiche e tempo per persona
+--  15. Primo amministratore
 --
 -- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
 -- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
@@ -888,7 +889,125 @@ from public.registrazioni r
 left join public.v_ore_giorno g on g.operaio_id = r.operaio_id and g.giorno = r.data;
 
 -- ---------------------------------------------------------------------
--- 14. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- 14. Qualifiche dei giardinieri e tempo per persona
+--     Giardiniere capo, Giardiniere diplomato, Giardiniere, Apprendista.
+--     La qualifica decide la tariffa ed e' copiata su ogni registrazione.
+--     Ogni giardiniere ha il proprio tempo; il capo assegnato al lavoro
+--     puo' inserirlo per tutta la squadra. Il bollettino riporta, per
+--     giornata, numero di giardinieri, qualifica e tempo (senza nomi).
+-- ---------------------------------------------------------------------
+create table public.qualifiche (
+  id      smallint primary key,
+  nome    text not null unique,
+  ordine  smallint not null
+);
+insert into public.qualifiche (id, nome, ordine) values
+  (1, 'Giardiniere capo', 1),
+  (2, 'Giardiniere diplomato', 2),
+  (3, 'Giardiniere', 3),
+  (4, 'Apprendista', 4);
+alter table public.qualifiche enable row level security;
+create policy qualifiche_sel on public.qualifiche for select to authenticated using (public.fn_ruolo() is not null);
+create policy qualifiche_adm on public.qualifiche for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+create table public.costi_qualifiche (
+  id              bigint generated always as identity primary key,
+  qualifica_id    smallint not null references public.qualifiche(id),
+  tariffa_oraria  numeric(8,2) not null check (tariffa_oraria >= 0),
+  valido_dal      date not null default current_date,
+  unique (qualifica_id, valido_dal)
+);
+alter table public.costi_qualifiche enable row level security;
+create policy costi_qualifiche_sel on public.costi_qualifiche for select to authenticated using (public.fn_staff());
+create policy costi_qualifiche_adm on public.costi_qualifiche for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+-- Tariffe da inserire dall'amministratore, ad esempio:
+-- insert into public.costi_qualifiche (qualifica_id, tariffa_oraria, valido_dal) values (1, 78, '2026-01-01'), (2, 68, '2026-01-01'), (3, 60, '2026-01-01'), (4, 38, '2026-01-01');
+
+alter table public.profili add column qualifica_id smallint references public.qualifiche(id) default 3;
+alter table public.registrazioni add column qualifica_id smallint references public.qualifiche(id);
+create index registrazioni_qualifica_idx on public.registrazioni (qualifica_id);
+create index profili_qualifica_idx on public.profili (qualifica_id);
+
+create or replace function public.trg_registrazioni_qualifica()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if new.qualifica_id is null then
+    select qualifica_id into new.qualifica_id from public.profili where id = new.operaio_id;
+  end if;
+  return new;
+end;
+$$;
+create trigger registrazioni_qualifica before insert on public.registrazioni
+for each row execute function public.trg_registrazioni_qualifica();
+revoke execute on function public.trg_registrazioni_qualifica() from public, anon, authenticated;
+
+-- Tariffa copiata al salvataggio: eccezione personale (costi_utenti) se esiste, altrimenti quella della qualifica
+create or replace function public.trg_registrazioni_costi()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.registrazioni_costi (registrazione_id, tariffa_operaio, tariffa_km)
+  values (
+    new.id,
+    coalesce(
+      (select tariffa_oraria from public.costi_utenti
+        where utente_id = new.operaio_id and valido_dal <= new.data
+        order by valido_dal desc limit 1),
+      (select tariffa_oraria from public.costi_qualifiche
+        where qualifica_id = new.qualifica_id and valido_dal <= new.data
+        order by valido_dal desc limit 1),
+      0),
+    coalesce((select valore from public.impostazioni where chiave = 'trasferta_chf_km'), 0)
+  );
+  return new;
+end;
+$$;
+
+create or replace function public.fn_capo()
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select public.fn_operaio() and exists (select 1 from public.profili where id = auth.uid() and qualifica_id = 1);
+$$;
+revoke execute on function public.fn_capo() from public, anon;
+grant execute on function public.fn_capo() to authenticated;
+
+create or replace function public.fn_in_squadra(p_lavoro_id text, p_operaio uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from public.assegnazioni where lavoro_id = p_lavoro_id and operaio_id = p_operaio);
+$$;
+revoke execute on function public.fn_in_squadra(text, uuid) from public, anon;
+grant execute on function public.fn_in_squadra(text, uuid) to authenticated;
+
+create policy registrazioni_ins_capo on public.registrazioni for insert to authenticated with check (
+  public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_in_squadra(lavoro_id, operaio_id)
+  and exists (select 1 from public.lavori l where l.id = lavoro_id and data between l.data_inizio and l.data_fine)
+);
+create policy registrazioni_upd_capo on public.registrazioni for update to authenticated
+  using (public.fn_capo() and public.fn_assegnato(lavoro_id))
+  with check (public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_in_squadra(lavoro_id, operaio_id));
+create policy uso_ins_capo on public.uso_macchinari for insert to authenticated with check (
+  public.fn_capo() and exists (select 1 from public.registrazioni r where r.id = registrazione_id and public.fn_assegnato(r.lavoro_id))
+);
+
+create or replace view public.v_bollettino_giornate with (security_invoker = true) as
+select r.lavoro_id, r.data, q.ordine, q.nome as qualifica, r.minuti
+from public.registrazioni r
+join public.qualifiche q on q.id = r.qualifica_id;
+
+create or replace view public.v_bollettino_qualifiche with (security_invoker = true) as
+select r.lavoro_id, q.ordine, q.nome as qualifica,
+       count(distinct r.operaio_id) as persone,
+       sum(r.minuti)::int as minuti,
+       (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo
+from public.registrazioni r
+join public.qualifiche q on q.id = r.qualifica_id
+left join public.registrazioni_costi c on c.registrazione_id = r.id
+group by r.lavoro_id, q.ordine, q.nome;
+
+-- ---------------------------------------------------------------------
+-- 15. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo

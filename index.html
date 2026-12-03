@@ -87,6 +87,11 @@ textarea{min-height:70px;resize:vertical}
 .check{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--fg)}
 .check input{width:18px;height:18px;accent-color:var(--accent)}
 .err{color:var(--warn);font-size:13px;margin:0}
+.oprows{display:flex;flex-direction:column;gap:6px}
+.oprow{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;background:var(--surface)}
+.opname{display:flex;align-items:center;gap:6px;font-weight:500;min-width:0}
+.opname i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.opname small{color:var(--muted);font-weight:400;font-size:12.5px}
 .okbox{background:var(--ok-soft);color:var(--ok);border-radius:8px;padding:8px 12px;font-size:13.5px}
 
 /* Pills */
@@ -257,7 +262,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v5';
+const LS = 'gestionale-giardiniere-proto-v6';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -318,6 +323,7 @@ function seed(){
   const pick = arr => arr[Math.floor(rnd() * arr.length)];
   const q15 = m => Math.max(15, Math.round(m / 15) * 15);
   const OPS = ['marco','luca','sara','giovanni','andrea'];
+  const QOP = {marco:'capo', sara:'dipl', luca:'giard', giovanni:'giard', andrea:'appr'};
   const vac = [
     {op:'luca', dal:'2026-11-16', al:'2026-11-20'},
     {op:'sara', dal:'2026-12-14', al:'2026-12-18'},
@@ -372,7 +378,9 @@ function seed(){
         team.forEach((o,i) => {
           const mac = {};
           if(i===0) for(const [k,v] of Object.entries(tipo.mac)) mac[k] = q15(v * (0.7 + rnd()*0.6));
-          regs.push({data:dd, op:o, min:q15(tipo.h*60 + (rnd()-0.5)*90), mac, km: i===0 ? Math.round(8 + rnd()*37) : 0});
+          let min = q15(tipo.h*60 + (rnd()-0.5)*90);
+          if(i>0 && rnd() < 0.3) min = Math.max(60, min - q15(60 + rnd()*90));   // arrivato dopo o passato su un altro cantiere
+          regs.push({data:dd, op:o, q:QOP[o], min, mac, km: i===0 ? Math.round(8 + rnd()*37) : 0});
         });
       }
       jobs.push({id:`${g}-${m}-${y}-${pad(nn)}-${cog}`, start:d, end, cog, ops:team, stato, dur:tipo.h*team.length*days.length, note:(sabato?'Sabato: ':'') + tipo.n, regs});
@@ -403,11 +411,18 @@ function seed(){
     users:[
       {id:'paolo', nome:'Paolo', ruolo:'admin', colore:'#4f6157'},
       {id:'laura', nome:'Laura', ruolo:'amministrazione', colore:'#4f6157'},
-      {id:'marco', nome:'Marco', ruolo:'operaio', colore:'#3f8f4f', costo:65},
-      {id:'luca', nome:'Luca', ruolo:'operaio', colore:'#2f72b0', costo:60},
-      {id:'sara', nome:'Sara', ruolo:'operaio', colore:'#c46a1c', costo:60},
-      {id:'giovanni', nome:'Giovanni', ruolo:'operaio', colore:'#8a4fb0', costo:55},
-      {id:'andrea', nome:'Andrea', ruolo:'operaio', colore:'#c0394f', costo:55}
+      {id:'marco', nome:'Marco', ruolo:'operaio', colore:'#3f8f4f', q:'capo'},
+      {id:'luca', nome:'Luca', ruolo:'operaio', colore:'#2f72b0', q:'giard'},
+      {id:'sara', nome:'Sara', ruolo:'operaio', colore:'#c46a1c', q:'dipl'},
+      {id:'giovanni', nome:'Giovanni', ruolo:'operaio', colore:'#8a4fb0', q:'giard'},
+      {id:'andrea', nome:'Andrea', ruolo:'operaio', colore:'#c0394f', q:'appr'}
+    ],
+    // Tariffe di esempio, da definire con la ditta
+    qual:[
+      {id:'capo', nome:'Giardiniere capo', costo:78},
+      {id:'dipl', nome:'Giardiniere diplomato', costo:68},
+      {id:'giard', nome:'Giardiniere', costo:60},
+      {id:'appr', nome:'Apprendista', costo:38}
     ],
     mac:[
       {id:'tosa', nome:'Tosaerba', costo:10},
@@ -438,6 +453,8 @@ const role = () => me().ruolo;
 const uname = id => user(id)?.nome || id;
 const color = id => user(id)?.colore || '#888';
 const operai = () => S.users.filter(u => u.ruolo === 'operaio');
+const qualNome = qid => S.qual.find(q => q.id===qid)?.nome || 'Giardiniere';
+const isCapo = id => user(id)?.ruolo==='operaio' && user(id)?.q==='capo';
 const jobDays = j => daysBetween(j.start, j.end);
 const onVac = (op,d) => S.vac.some(v => v.op === op && v.dal <= d && d <= v.al);
 const cliente = j => S.clienti[j.cog] || {nome:j.cog, ind:''};
@@ -448,15 +465,19 @@ const visJob = j => role()==='operaio' ? j.ops.includes(st.uid) : (!st.filter ||
 const pillCls = s => s.replace(' ','');
 
 function jobCost(j){
-  let min=0, lav=0, km=0; const mac={};
+  let min=0, lav=0, km=0; const mac={}, perQ={};
   for(const r of j.regs){
-    min += r.min; lav += r.min/60 * (user(r.op)?.costo || 0); km += r.km || 0;
+    const qq = r.q || user(r.op)?.q || 'giard', tq = S.qual.find(x => x.id===qq)?.costo || 0;
+    min += r.min; lav += r.min/60 * tq; km += r.km || 0;
+    const g = perQ[qq] = perQ[qq] || {min:0, ops:new Set(), imp:0}; g.min += r.min; g.ops.add(r.op); g.imp += r.min/60 * tq;
     for(const [k,v] of Object.entries(r.mac || {})) mac[k] = (mac[k]||0) + v;
   }
   let macTot = 0;
   const macL = Object.entries(mac).map(([k,v]) => { const m = S.mac.find(x=>x.id===k) || {nome:k,costo:0}; const imp = r05(v/60*m.costo); macTot += imp; return {nome:m.nome, min:v, costo:m.costo, imp}; });
   lav = r05(lav); const tras = r05(km*S.km);
-  return {min, lav, macL, macTot, km, tras, tot: lav+macTot+tras};
+  const qL = S.qual.filter(q => perQ[q.id]).map(q => ({id:q.id, nome:q.nome, costo:q.costo, min:perQ[q.id].min, persone:perQ[q.id].ops.size, imp:r05(perQ[q.id].imp)}));
+  lav = qL.reduce((a,x) => a + x.imp, 0);
+  return {min, lav, qL, macL, macTot, km, tras, tot: lav+macTot+tras};
 }
 function myTimb(op,d){ return S.timb.filter(t => t.op===op && t.d===d).sort((a,b) => a.ora<b.ora?-1:a.ora>b.ora?1:0); }
 function dayCalc(op,d){
@@ -527,7 +548,7 @@ function viewGiornata(){
   const sel = lastT ? lastT.luogo : (jobs[0] ? 'Magazzino' : 'Magazzino');
   return `<div class="giornata">
   <section class="g-main">
-    <div><p class="eyebrow">${GIORNI_LUNGHI[dow(TODAY)]} ${+TODAY.slice(8)} ${MESI[+TODAY.slice(5,7)-1].toLowerCase()} ${TODAY.slice(0,4)}</p><h1>Ciao ${esc(u.nome)}</h1></div>
+    <div><p class="eyebrow">${GIORNI_LUNGHI[dow(TODAY)]} ${+TODAY.slice(8)} ${MESI[+TODAY.slice(5,7)-1].toLowerCase()} ${TODAY.slice(0,4)}</p><h1>Ciao ${esc(u.nome)}</h1><p class="muted" style="margin:2px 0 0">${esc(qualNome(u.q))}</p></div>
     ${onVac(u.id,TODAY)?'<div class="warnbox">Oggi risulti in vacanza.</div>':''}
     <div class="status${on?' on':''}" aria-live="polite">${on?`<strong>In servizio dalle ${lastT.ora}</strong><span>Luogo: ${esc(lastT.luogo)}</span>`:`<strong>Fuori servizio</strong><span>${lastT?`Ultima timbratura: fine alle ${lastT.ora}`:'Nessuna timbratura oggi'}</span>`}</div>
     <div class="field"><label for="t-luogo">Luogo della timbratura</label><select id="t-luogo">${luogoOptions(jobs, sel)}</select></div>
@@ -698,9 +719,13 @@ function viewImpostazioni(){
   return `<section class="toolbar"><div><h1>Impostazioni</h1><p class="muted" style="margin:2px 0 0">Visibili solo all'amministratore. Le modifiche si applicano subito ai calcoli.</p></div></section>
   <div class="set-grid">
     <section class="card"><h2>Squadra</h2>
-      <div class="tbl-wrap"><table><thead><tr><th>Nome</th><th>Ruolo</th><th class="n">Tariffa CHF/h</th></tr></thead>
-      <tbody>${S.users.map(u=>`<tr><td><span class="swatch" style="--c:${u.colore}"></span> ${esc(u.nome)}</td><td>${RUOLI[u.ruolo]}</td><td class="n">${u.ruolo==='operaio'?`<input type="number" min="0" step="0.5" id="tar-${u.id}" data-set="tariffa" data-id="${u.id}" value="${u.costo}" aria-label="Tariffa ${esc(u.nome)}">`:'<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>
-      <p class="muted" style="font-size:13px">La tariffa dell'operaio entra nel totale del bollettino ma non viene stampata per nome.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Nome</th><th>Ruolo</th><th>Qualifica</th></tr></thead>
+      <tbody>${S.users.map(u=>`<tr><td><span class="swatch" style="--c:${u.colore}"></span> ${esc(u.nome)}</td><td>${RUOLI[u.ruolo]}</td><td>${u.ruolo==='operaio'?`<select id="q-${u.id}" data-set="qual" data-id="${u.id}" aria-label="Qualifica di ${esc(u.nome)}">${S.qual.map(q=>`<option value="${q.id}" ${q.id===u.q?'selected':''}>${esc(q.nome)}</option>`).join('')}</select>`:'<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted" style="font-size:13px">La qualifica decide la tariffa e compare sul bollettino. Un cambio vale per le ore registrate da quel momento.</p>
+    </section>
+    <section class="card"><h2>Qualifiche e tariffe</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Qualifica</th><th class="n">CHF/h</th></tr></thead><tbody>${S.qual.map(q=>`<tr><td>${esc(q.nome)}</td><td class="n"><input type="number" min="0" step="0.5" id="qc-${q.id}" data-set="qcosto" data-id="${q.id}" value="${q.costo}" aria-label="Tariffa ${esc(q.nome)}"></td></tr>`).join('')}</tbody></table></div>
+      <p class="muted" style="font-size:13px">Tariffe di esempio, da definire con la ditta. Sul bollettino compaiono qualifica e ore, non la tariffa.</p>
     </section>
     <section class="card"><h2>Macchinari</h2>
       <div class="tbl-wrap"><table><thead><tr><th>Macchinario</th><th class="n">CHF/h</th></tr></thead>
@@ -742,6 +767,7 @@ function macRow(sel='', min=''){ return `<div class="macrow"><select name="mac" 
 function drawerJob(j){
   const r = role(), cl = cliente(j), days = jobDays(j), admin = r==='admin';
   const canReg = admin || (r==='operaio' && j.ops.includes(st.uid));
+  const regOps = admin || isCapo(st.uid) ? j.ops : [st.uid];   // il capo inserisce il tempo di tutta la squadra
   const conflicts = j.ops.filter(o => days.some(d => onVac(o,d)));
   const c = jobCost(j);
   const regs = j.regs.slice().sort((a,b) => a.data<b.data?-1:1);
@@ -753,7 +779,7 @@ function drawerJob(j){
     <dt>Telefono</dt><dd>${cl.tel?`<a href="tel:${esc(cl.tel.replace(/\s/g,''))}">${esc(cl.tel)}</a>`:'–'}</dd>
     <dt>Date</dt><dd>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)} (${days.length} giorni)`:fmtD(j.start)}</dd>
     <dt>Durata stimata</dt><dd>${j.dur} h</dd>
-    <dt>Squadra</dt><dd><div class="team">${j.ops.map(o=>`<span style="--c:${color(o)}"><i></i>${esc(uname(o))}</span>`).join('')}</div></dd>
+    <dt>Squadra</dt><dd><div class="team" style="flex-direction:column;gap:3px">${j.ops.map(o=>`<span style="--c:${color(o)}"><i></i>${esc(uname(o))} <span class="muted">· ${esc(qualNome(user(o)?.q))}</span></span>`).join('')}</div></dd>
     <dt>Lavoro</dt><dd>${esc(j.note)||'–'}</dd>
   </dl>
   ${conflicts.length?`<div class="warnbox">In vacanza durante il lavoro: ${conflicts.map(uname).join(', ')}.</div>`:''}
@@ -761,18 +787,19 @@ function drawerJob(j){
   ${regs.length?`<ul class="regs">${regs.map(x=>`<li style="--c:${color(x.op)}"><div class="r-top"><strong>${fmtShort(x.data)} · ${esc(uname(x.op))}</strong><span>${hm(x.min)} h</span></div><div class="r-sub">${Object.entries(x.mac).map(([k,v])=>`${esc(S.mac.find(m=>m.id===k)?.nome||k)} ${hm(v)} h`).join(' · ') || 'Nessun macchinario'}${x.km?` · trasferta ${x.km} km`:''}</div>${(x.mod||[]).map(m=>`<div class="r-sub" style="color:var(--info)">Modificata il ${fmtShort(m.il)} da ${esc(uname(m.da))}: prima ${hm(m.prima.min)} h${m.prima.km?`, ${m.prima.km} km`:''} · ${esc(m.motivo)}</div>`).join('')}</li>`).join('')}</ul>`:'<p class="muted" style="margin:0">Ancora nessuna ora registrata.</p>'}
   </section>
   ${admin && regs.length?`<section class="box"><h3>Riepilogo costi</h3><div class="tbl-wrap"><table><tbody>
-    <tr><td>Lavoro (${hm(c.min)} h)</td><td class="n">${chf(c.lav)}</td></tr>
+    ${c.qL.map(q=>`<tr><td>${esc(q.nome)} (${q.persone===1?'1 persona':q.persone+' persone'}, ${hm(q.min)} h × ${chf(q.costo)})</td><td class="n">${chf(q.imp)}</td></tr>`).join('')}
     ${c.macL.map(m=>`<tr><td>${esc(m.nome)} (${hm(m.min)} h × ${chf(m.costo)})</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
     ${c.km?`<tr><td>Trasferta (${c.km} km × ${chf(S.km)})</td><td class="n">${chf(c.tras)}</td></tr>`:''}
     </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
     <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Verifica ore e bollettino</button></div></section>`:''}
   ${canReg?`<form id="regform" class="box" data-id="${esc(j.id)}">
     <h3>Registra lavoro</h3>
-    <div class="row">
-      <div class="field"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
-      ${admin?`<div class="field"><label for="rf-op">Operaio</label><select id="rf-op">${j.ops.map(o=>`<option value="${o}">${esc(uname(o))}</option>`).join('')}</select></div>`:''}
+    <div class="field" style="max-width:260px"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
+    <div class="field"><span class="lbl">Tempo di lavoro di ciascuno</span>
+      <p class="muted" style="margin:0;font-size:13px">Ognuno ha il suo tempo: può essere diverso (arrivato dopo, passato su un altro cantiere). Lascia vuoto chi quel giorno non c'era.</p>
+      <div class="oprows">${regOps.map(o=>`<div class="oprow" data-op="${o}" style="--c:${color(o)}"><span class="opname"><i></i>${esc(uname(o))} <small>${esc(qualNome(user(o)?.q))}</small></span><div class="row tight"><input class="oh" type="number" min="0" max="16" placeholder="ore" inputmode="numeric" aria-label="Ore di ${esc(uname(o))}"><span>h</span><input class="om" type="number" min="0" max="59" step="5" placeholder="min" inputmode="numeric" aria-label="Minuti di ${esc(uname(o))}"><span>min</span></div></div>`).join('')}</div>
+      ${!admin && !isCapo(st.uid) && j.ops.length>1 ? '<p class="muted" style="margin:0;font-size:13px">Il tempo dei colleghi lo inseriscono loro o il giardiniere capo.</p>' : ''}
     </div>
-    <div class="field"><span class="lbl">Tempo totale impiegato</span><div class="row tight"><input id="rf-h" type="number" min="0" max="16" placeholder="ore" inputmode="numeric" aria-label="Ore"><span>h</span><input id="rf-m" type="number" min="0" max="59" step="5" placeholder="min" inputmode="numeric" aria-label="Minuti"><span>min</span></div></div>
     <div class="field"><span class="lbl">Macchinari usati${admin?'':' (senza prezzi)'}</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
     <div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta</label><div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div></div>
     <p class="err" id="rf-err" hidden></p>
@@ -832,7 +859,7 @@ function updateNewPreview(){
 
 function drawerBoll(j){
   const cl = cliente(j), c = jobCost(j), days = jobDays(j);
-  const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d); return {d, ops:[...new Set(rs.map(r=>uname(r.op)))], min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
+  const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d).sort((a,b) => S.qual.findIndex(q=>q.id===(a.q||user(a.op)?.q)) - S.qual.findIndex(q=>q.id===(b.q||user(b.op)?.q))); return {d, rs, min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
   const admin = role()==='admin', ed = st.drawer.edit;
   return `${head('Anteprima bollettino', esc(j.id))}
   ${approvalBox(j)}
@@ -841,14 +868,14 @@ function drawerBoll(j){
   <article class="paper">
     <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
     <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
-    <table><thead><tr><th>Giornata</th><th>Squadra</th><th class="n">Ore</th></tr></thead><tbody>${byDay.map(x=>`<tr><td>${GG[dow(x.d)]} ${fmtD(x.d)}</td><td>${esc(x.ops.join(', '))}</td><td class="n">${hm(x.min)}</td></tr>`).join('')}</tbody></table>
+    <table><thead><tr><th>Giornata</th><th class="n">Giardinieri</th><th>Qualifica e tempo</th><th class="n">Ore</th></tr></thead><tbody>${byDay.map(x=>`<tr><td>${GG[dow(x.d)]} ${fmtD(x.d)}</td><td class="n">${x.rs.length}</td><td>${x.rs.map(r=>`${esc(qualNome(r.q||user(r.op)?.q))} ${hm(r.min)} h`).join('<br>')}</td><td class="n">${hm(x.min)}</td></tr>`).join('')}</tbody></table>
     <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
-      <tr><td>Lavoro di giardinaggio</td><td class="n">${hm(c.min)} h</td><td class="n">–</td><td class="n">${chf(c.lav)}</td></tr>
+      ${c.qL.map(q=>`<tr><td>${esc(q.nome)}${q.persone>1?` (${q.persone} persone)`:''}</td><td class="n">${hm(q.min)} h</td><td class="n">–</td><td class="n">${chf(q.imp)}</td></tr>`).join('')}
       ${c.macL.map(m=>`<tr><td>${esc(m.nome)}</td><td class="n">${hm(m.min)} h</td><td class="n">${chf(m.costo)}/h</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
       ${c.km?`<tr><td>Trasferta</td><td class="n">${c.km} km</td><td class="n">${chf(S.km)}/km</td><td class="n">${chf(c.tras)}</td></tr>`:''}
       <tr class="tot"><td colspan="3">Totale</td><td class="n">${chf(c.tot)}</td></tr>
     </tbody></table>
-    <p class="fine-print">Importi IVA esclusa, arrotondati a 5 centesimi. La tariffa dei singoli operai non è riportata.</p>
+    <p class="fine-print">Importi IVA esclusa, arrotondati a 5 centesimi. Le tariffe orarie per qualifica non sono riportate.</p>
   </article>
   <p class="hint">Nella versione reale questo foglio si scarica in PDF.</p>`;
 }
@@ -943,9 +970,10 @@ document.addEventListener('change', e => {
   if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
   if(t.id==='rf-tr'){ document.getElementById('rf-km-row').hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); return; }
   if(t.closest('#newform')){ syncDataFine(t); updateNewPreview(); return; }
+  if(t.dataset.set==='qual'){ user(t.dataset.id).q = t.value; save(); render(); toast('Qualifica aggiornata'); return; }
   if(t.dataset.set){
     const v = parseFloat(t.value); if(isNaN(v) || v<0){ toast('Valore non valido'); return; }
-    if(t.dataset.set==='tariffa') user(t.dataset.id).costo = v;
+    if(t.dataset.set==='qcosto') S.qual.find(q => q.id===t.dataset.id).costo = v;
     if(t.dataset.set==='mac') S.mac.find(m => m.id===t.dataset.id).costo = v;
     if(t.dataset.set==='km') S.km = v;
     save(); toast('Salvato');
@@ -970,14 +998,17 @@ document.addEventListener('submit', e => {
   const f = e.target;
   if(f.id==='regform'){
     const j = findJob(f.dataset.id), err = f.querySelector('#rf-err');
-    const h = parseInt(f.querySelector('#rf-h').value || '0', 10), m = parseInt(f.querySelector('#rf-m').value || '0', 10);
-    const min = (isNaN(h)?0:h)*60 + (isNaN(m)?0:m);
-    if(min <= 0){ err.textContent = 'Inserisci il tempo impiegato (ore e/o minuti).'; err.hidden = false; return; }
+    const tempi = [...f.querySelectorAll('.oprow')].map(row => { const h = parseInt(row.querySelector('.oh').value || '0', 10), m = parseInt(row.querySelector('.om').value || '0', 10); return {op: row.dataset.op, min: (isNaN(h)?0:h)*60 + (isNaN(m)?0:m)}; }).filter(t => t.min > 0);
+    if(!tempi.length){ err.textContent = 'Inserisci il tempo di almeno un giardiniere.'; err.hidden = false; return; }
     const mac = {};
     for(const row of f.querySelectorAll('.macrow')){ const id = row.querySelector('select').value, v = parseInt(row.querySelector('input').value || '0', 10); if(v>0) mac[id] = (mac[id]||0) + v; }
     const km = f.querySelector('#rf-tr').checked ? (parseFloat(f.querySelector('#rf-km').value) || 0) : 0;
-    const op = role()==='admin' ? f.querySelector('#rf-op').value : st.uid;
-    j.regs.push({data:f.querySelector('#rf-data').value, op, min, mac, km});
+    const data = f.querySelector('#rf-data').value;
+    tempi.forEach((t, i) => {   // macchinari e trasferta vanno sulla prima riga della giornata
+      const r = j.regs.find(x => x.op===t.op && x.data===data);
+      if(r){ r.min = t.min; if(i===0){ r.mac = mac; r.km = km; } }
+      else j.regs.push({data, op:t.op, q:user(t.op)?.q, min:t.min, mac: i===0 ? mac : {}, km: i===0 ? km : 0});
+    });
     const ritirata = !!j.appr; delete j.appr;   // ore cambiate: il bollettino va ricontrollato
     const chiudi = e.submitter && e.submitter.value==='chiudi';
     if(chiudi) j.stato = 'completato'; else if(j.stato==='programmato') j.stato = 'in corso';
