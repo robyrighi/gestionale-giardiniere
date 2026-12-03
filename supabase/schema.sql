@@ -1,0 +1,686 @@
+-- =====================================================================
+-- Gestionale Giardiniere - schema database Supabase (PostgreSQL)
+-- Versione 0.2 - 3.12.2026 (applicata al progetto Supabase gestionale-giardiniere)
+--
+-- Contenuto:
+--   1. Tipi e funzioni di supporto (ruolo corrente, controllo 2FA)
+--   2. Tabelle anagrafiche (profili, clienti, macchinari, impostazioni)
+--   3. Tabelle con i costi (leggibili solo da amministratore e amministrazione)
+--   4. Lavori, assegnazioni, registrazioni ore, uso macchinari
+--   5. Assenze (vacanze) e timbrature
+--   6. Trigger: ID lavoro automatico, copia dei costi al salvataggio,
+--      timbrature corrette segnate
+--   7. Row Level Security: permessi per ruolo
+--   8. Viste: bollettini, ore per giorno, mese e assenze
+--   9. Nome utente per il login
+--  10. Blocco cambio password
+--  11. Interruttore 2FA e sabato
+--  12. Primo amministratore
+--
+-- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
+-- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
+-- al suo telefono, nemmeno interrogando l'API a mano.
+-- Le policy richiedono il secondo fattore (aal2) quando l'interruttore
+-- richiedi_2fa e' acceso (sezione 11); per ora e' spento.
+-- =====================================================================
+
+
+-- ---------------------------------------------------------------------
+-- 1. Tipi e funzioni di supporto
+-- ---------------------------------------------------------------------
+
+create type public.ruolo as enum ('admin', 'operaio', 'amministrazione');
+create type public.stato_lavoro as enum ('programmato', 'in_corso', 'completato');
+create type public.tipo_timbratura as enum ('inizio', 'fine');
+create type public.tipo_assenza as enum ('vacanza', 'malattia', 'altro');
+
+-- Profilo collegato all'utente di Supabase Auth
+create table public.profili (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  nome        text not null,
+  cognome     text not null default '',
+  ruolo       public.ruolo not null default 'operaio',
+  colore      text not null default '#4f6157' check (colore ~ '^#[0-9a-fA-F]{6}$'),
+  attivo      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+-- Il secondo fattore e' stato verificato in questa sessione?
+create or replace function public.fn_mfa()
+returns boolean
+language sql stable set search_path = public
+as $$
+  select coalesce(auth.jwt() ->> 'aal', '') = 'aal2';
+$$;
+
+-- Ruolo dell'utente collegato (null se non attivo o senza 2FA)
+create or replace function public.fn_ruolo()
+returns public.ruolo
+language sql stable security definer
+set search_path = public
+as $$
+  select p.ruolo
+  from public.profili p
+  where p.id = auth.uid() and p.attivo and public.fn_mfa();
+$$;
+
+create or replace function public.fn_admin()
+returns boolean language sql stable set search_path = public
+as $$ select coalesce(public.fn_ruolo() = 'admin', false); $$;
+
+create or replace function public.fn_staff()   -- admin o amministrazione
+returns boolean language sql stable set search_path = public
+as $$ select coalesce(public.fn_ruolo() in ('admin', 'amministrazione'), false); $$;
+
+create or replace function public.fn_operaio()
+returns boolean language sql stable set search_path = public
+as $$ select coalesce(public.fn_ruolo() = 'operaio', false); $$;
+
+
+-- ---------------------------------------------------------------------
+-- 2. Anagrafiche
+-- ---------------------------------------------------------------------
+
+create table public.clienti (
+  id          bigint generated always as identity primary key,
+  cognome     text not null check (length(trim(cognome)) > 0),
+  nome        text not null default '',          -- es. "Fam. Rossi", "Condominio Colombo"
+  indirizzo   text not null default '',
+  telefono    text not null default '',
+  note_fisse  text not null default '',          -- es. codice cancello, "attenzione al cane"
+  created_at  timestamptz not null default now()
+);
+
+create table public.macchinari (
+  id          bigint generated always as identity primary key,
+  nome        text not null unique,
+  attivo      boolean not null default true
+);
+
+
+-- ---------------------------------------------------------------------
+-- 3. Costi (solo admin e amministrazione)
+-- ---------------------------------------------------------------------
+
+-- Tariffa oraria dell'operaio, con storico: vale l'ultima con valido_dal <= data
+create table public.costi_utenti (
+  id              bigint generated always as identity primary key,
+  utente_id       uuid not null references public.profili(id) on delete cascade,
+  tariffa_oraria  numeric(8,2) not null check (tariffa_oraria >= 0),
+  valido_dal      date not null default current_date,
+  unique (utente_id, valido_dal)
+);
+
+create table public.costi_macchinari (
+  id              bigint generated always as identity primary key,
+  macchinario_id  bigint not null references public.macchinari(id) on delete cascade,
+  tariffa_oraria  numeric(8,2) not null check (tariffa_oraria >= 0),
+  valido_dal      date not null default current_date,
+  unique (macchinario_id, valido_dal)
+);
+
+-- Parametri economici generali (es. tariffa trasferta per km)
+create table public.impostazioni (
+  chiave  text primary key,
+  valore  numeric(10,2) not null
+);
+insert into public.impostazioni (chiave, valore) values ('trasferta_chf_km', 0.80);
+
+
+-- ---------------------------------------------------------------------
+-- 4. Lavori e ore
+-- ---------------------------------------------------------------------
+
+create table public.lavori (
+  id                text primary key,              -- es. 03-09-2026-03-Rossi (generato dal trigger)
+  data_inizio       date not null,
+  data_fine         date not null,
+  progressivo       int  not null,                 -- 1, 2, 3... per giorno di inizio
+  cliente_id        bigint not null references public.clienti(id),
+  durata_stimata_h  numeric(6,2) not null default 0 check (durata_stimata_h >= 0),
+  stato             public.stato_lavoro not null default 'programmato',
+  descrizione       text not null default '',
+  creato_da         uuid references public.profili(id) default auth.uid(),
+  created_at        timestamptz not null default now(),
+  check (data_fine >= data_inizio),
+  unique (data_inizio, progressivo)
+);
+create index lavori_periodo_idx on public.lavori (data_inizio, data_fine);
+
+create table public.assegnazioni (
+  lavoro_id   text not null references public.lavori(id) on delete cascade on update cascade,
+  operaio_id  uuid not null references public.profili(id) on delete cascade,
+  primary key (lavoro_id, operaio_id)
+);
+create index assegnazioni_operaio_idx on public.assegnazioni (operaio_id);
+
+-- Una riga per operaio e per giornata di lavoro
+create table public.registrazioni (
+  id          bigint generated always as identity primary key,
+  lavoro_id   text not null references public.lavori(id) on delete cascade on update cascade,
+  operaio_id  uuid not null references public.profili(id),
+  data        date not null,
+  minuti      int  not null check (minuti > 0 and minuti <= 24*60),
+  km          numeric(7,1) not null default 0 check (km >= 0),
+  nota        text not null default '',
+  created_at  timestamptz not null default now(),
+  unique (lavoro_id, operaio_id, data)
+);
+create index registrazioni_data_idx on public.registrazioni (operaio_id, data);
+
+create table public.uso_macchinari (
+  id               bigint generated always as identity primary key,
+  registrazione_id bigint not null references public.registrazioni(id) on delete cascade,
+  macchinario_id   bigint not null references public.macchinari(id),
+  minuti           int not null check (minuti > 0)
+);
+
+-- Costi copiati al momento del salvataggio: se il listino cambia,
+-- i bollettini gia' fatti restano uguali. Leggibili solo dallo staff.
+create table public.registrazioni_costi (
+  registrazione_id  bigint primary key references public.registrazioni(id) on delete cascade,
+  tariffa_operaio   numeric(8,2) not null,
+  tariffa_km        numeric(8,2) not null
+);
+
+create table public.uso_macchinari_costi (
+  uso_id          bigint primary key references public.uso_macchinari(id) on delete cascade,
+  tariffa_oraria  numeric(8,2) not null
+);
+
+
+-- ---------------------------------------------------------------------
+-- 5. Assenze e timbrature
+-- ---------------------------------------------------------------------
+
+create table public.assenze (
+  id          bigint generated always as identity primary key,
+  operaio_id  uuid not null references public.profili(id) on delete cascade,
+  dal         date not null,
+  al          date not null,
+  tipo        public.tipo_assenza not null default 'vacanza',
+  nota        text not null default '',
+  check (al >= dal)
+);
+create index assenze_periodo_idx on public.assenze (operaio_id, dal, al);
+
+create table public.timbrature (
+  id            bigint generated always as identity primary key,
+  operaio_id    uuid not null references public.profili(id) default auth.uid(),
+  momento       timestamptz not null default now(),
+  tipo          public.tipo_timbratura not null,
+  luogo         text not null,                       -- 'Magazzino', 'Altro: ...' o ID lavoro
+  lavoro_id     text references public.lavori(id) on delete set null on update cascade,
+  corretta      boolean not null default false,      -- inserita a posteriori
+  approvata_da  uuid references public.profili(id),
+  approvata_il  timestamptz,
+  created_at    timestamptz not null default now()
+);
+create index timbrature_operaio_idx on public.timbrature (operaio_id, momento);
+
+
+-- ---------------------------------------------------------------------
+-- 6. Trigger
+-- ---------------------------------------------------------------------
+
+-- 6a. ID lavoro: GG-MM-AAAA-NN-Cognome, progressivo per giorno di inizio.
+--     Il lock evita doppioni se due persone creano un lavoro insieme.
+--     L'ID non cambia se il lavoro viene spostato di data.
+create or replace function public.trg_lavori_id()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_cognome text;
+begin
+  perform pg_advisory_xact_lock(hashtext('lavori:' || new.data_inizio::text));
+
+  select coalesce(max(progressivo), 0) + 1 into new.progressivo
+  from public.lavori where data_inizio = new.data_inizio;
+
+  select regexp_replace(initcap(trim(cognome)), '[^[:alnum:]]', '', 'g') into v_cognome
+  from public.clienti where id = new.cliente_id;
+
+  new.id := to_char(new.data_inizio, 'DD-MM-YYYY') || '-' || lpad(new.progressivo::text, 2, '0')
+            || '-' || coalesce(nullif(v_cognome, ''), 'Cliente');
+  return new;
+end;
+$$;
+
+create trigger lavori_id before insert on public.lavori
+for each row execute function public.trg_lavori_id();
+
+-- 6b. Copia la tariffa dell'operaio e quella dei km alla registrazione
+create or replace function public.trg_registrazioni_costi()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+begin
+  insert into public.registrazioni_costi (registrazione_id, tariffa_operaio, tariffa_km)
+  values (
+    new.id,
+    coalesce((select tariffa_oraria from public.costi_utenti
+              where utente_id = new.operaio_id and valido_dal <= new.data
+              order by valido_dal desc limit 1), 0),
+    coalesce((select valore from public.impostazioni where chiave = 'trasferta_chf_km'), 0)
+  );
+  return new;
+end;
+$$;
+
+create trigger registrazioni_costi after insert on public.registrazioni
+for each row execute function public.trg_registrazioni_costi();
+
+-- 6c. Copia la tariffa del macchinario
+create or replace function public.trg_uso_macchinari_costi()
+returns trigger language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_data date;
+begin
+  select data into v_data from public.registrazioni where id = new.registrazione_id;
+  insert into public.uso_macchinari_costi (uso_id, tariffa_oraria)
+  values (
+    new.id,
+    coalesce((select tariffa_oraria from public.costi_macchinari
+              where macchinario_id = new.macchinario_id and valido_dal <= v_data
+              order by valido_dal desc limit 1), 0)
+  );
+  return new;
+end;
+$$;
+
+create trigger uso_macchinari_costi after insert on public.uso_macchinari
+for each row execute function public.trg_uso_macchinari_costi();
+
+-- 6d. Timbratura: se l'orario si scosta di oltre 10 minuti dall'ora
+--     di invio, e' una correzione e resta segnata. Il campo non si puo'
+--     falsificare dal telefono perche' lo decide il database.
+create or replace function public.trg_timbrature_corretta()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  new.corretta := abs(extract(epoch from (new.momento - now()))) > 600;
+  new.approvata_da := null;
+  new.approvata_il := null;
+  return new;
+end;
+$$;
+
+create trigger timbrature_corretta before insert on public.timbrature
+for each row execute function public.trg_timbrature_corretta();
+
+-- 6e. L'operaio puo' passare un suo lavoro a "in corso" o "completato"
+--     solo tramite questa funzione (non ha permesso di update su lavori).
+create or replace function public.chiudi_o_avvia_lavoro(p_lavoro_id text, p_stato public.stato_lavoro)
+returns void language plpgsql security definer
+set search_path = public
+as $$
+begin
+  if not (public.fn_admin() or exists (
+    select 1 from public.assegnazioni a
+    where a.lavoro_id = p_lavoro_id and a.operaio_id = auth.uid() and public.fn_operaio()
+  )) then
+    raise exception 'Non autorizzato';
+  end if;
+  if p_stato = 'programmato' and not public.fn_admin() then
+    raise exception 'Solo l''amministratore puo'' riportare un lavoro a programmato';
+  end if;
+  update public.lavori set stato = p_stato where id = p_lavoro_id;
+end;
+$$;
+
+-- Funzione di supporto per le policy: evita la ricorsione su assegnazioni
+create or replace function public.fn_assegnato(p_lavoro_id text)
+returns boolean language sql stable security definer
+set search_path = public
+as $$
+  select public.fn_operaio() and exists (
+    select 1 from public.assegnazioni
+    where lavoro_id = p_lavoro_id and operaio_id = auth.uid()
+  );
+$$;
+
+-- 6f. Nuovo utente creato in Supabase Auth: profilo automatico come operaio.
+--     Nome e cognome si possono passare nei metadati dell'invito.
+create or replace function public.trg_nuovo_utente()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.profili (id, nome, cognome)
+  values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data ->> 'nome', ''), split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data ->> 'cognome', '')
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+create trigger nuovo_utente after insert on auth.users
+for each row execute function public.trg_nuovo_utente();
+
+-- 6g. Le funzioni dei trigger non si chiamano dall'API; quelle dei permessi
+--     servono solo agli utenti loggati.
+revoke execute on function public.trg_lavori_id(), public.trg_registrazioni_costi(),
+  public.trg_uso_macchinari_costi(), public.trg_timbrature_corretta(), public.trg_nuovo_utente()
+  from public, anon, authenticated;
+revoke execute on function public.chiudi_o_avvia_lavoro(text, public.stato_lavoro) from public, anon;
+revoke execute on function public.fn_ruolo(), public.fn_assegnato(text), public.fn_mfa(),
+  public.fn_admin(), public.fn_staff(), public.fn_operaio() from public, anon;
+grant execute on function public.fn_ruolo(), public.fn_assegnato(text), public.fn_mfa(),
+  public.fn_admin(), public.fn_staff(), public.fn_operaio() to authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 7. Row Level Security
+-- ---------------------------------------------------------------------
+
+alter table public.profili              enable row level security;
+alter table public.clienti              enable row level security;
+alter table public.macchinari           enable row level security;
+alter table public.costi_utenti         enable row level security;
+alter table public.costi_macchinari     enable row level security;
+alter table public.impostazioni         enable row level security;
+alter table public.lavori               enable row level security;
+alter table public.assegnazioni         enable row level security;
+alter table public.registrazioni        enable row level security;
+alter table public.uso_macchinari       enable row level security;
+alter table public.registrazioni_costi  enable row level security;
+alter table public.uso_macchinari_costi enable row level security;
+alter table public.assenze              enable row level security;
+alter table public.timbrature           enable row level security;
+
+-- Profili: tutti gli utenti con 2FA vedono nomi e colori; scrive solo l'admin
+create policy profili_sel on public.profili for select to authenticated using (public.fn_ruolo() is not null);
+create policy profili_adm on public.profili for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Clienti: staff tutto; operaio solo i clienti dei suoi lavori
+create policy clienti_sel on public.clienti for select to authenticated using (
+  public.fn_staff() or exists (
+    select 1 from public.lavori l where l.cliente_id = clienti.id and public.fn_assegnato(l.id)
+  )
+);
+create policy clienti_adm on public.clienti for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Macchinari (solo nomi): tutti leggono, l'admin scrive
+create policy macchinari_sel on public.macchinari for select to authenticated using (public.fn_ruolo() is not null);
+create policy macchinari_adm on public.macchinari for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Tabelle costi: lettura staff, scrittura admin. Nessuna policy per l'operaio.
+create policy costi_utenti_sel     on public.costi_utenti     for select to authenticated using (public.fn_staff());
+create policy costi_utenti_adm     on public.costi_utenti     for all    to authenticated using (public.fn_admin()) with check (public.fn_admin());
+create policy costi_macchinari_sel on public.costi_macchinari for select to authenticated using (public.fn_staff());
+create policy costi_macchinari_adm on public.costi_macchinari for all    to authenticated using (public.fn_admin()) with check (public.fn_admin());
+create policy impostazioni_sel     on public.impostazioni     for select to authenticated using (public.fn_staff());
+create policy impostazioni_adm     on public.impostazioni     for all    to authenticated using (public.fn_admin()) with check (public.fn_admin());
+create policy reg_costi_sel        on public.registrazioni_costi  for select to authenticated using (public.fn_staff());
+create policy reg_costi_adm        on public.registrazioni_costi  for all    to authenticated using (public.fn_admin()) with check (public.fn_admin());
+create policy uso_costi_sel        on public.uso_macchinari_costi for select to authenticated using (public.fn_staff());
+create policy uso_costi_adm        on public.uso_macchinari_costi for all    to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Lavori: staff vede tutto; operaio solo i suoi. Crea e modifica solo l'admin.
+create policy lavori_sel on public.lavori for select to authenticated using (public.fn_staff() or public.fn_assegnato(id));
+create policy lavori_adm on public.lavori for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Assegnazioni: l'operaio vede la squadra dei suoi lavori
+create policy assegnazioni_sel on public.assegnazioni for select to authenticated using (public.fn_staff() or public.fn_assegnato(lavoro_id));
+create policy assegnazioni_adm on public.assegnazioni for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Registrazioni: l'operaio vede quelle dei suoi lavori e inserisce solo le proprie,
+-- nei giorni del lavoro. L'admin puo' tutto.
+create policy registrazioni_sel on public.registrazioni for select to authenticated using (public.fn_staff() or public.fn_assegnato(lavoro_id));
+create policy registrazioni_ins_op on public.registrazioni for insert to authenticated with check (
+  public.fn_assegnato(lavoro_id) and operaio_id = auth.uid()
+  and exists (select 1 from public.lavori l where l.id = lavoro_id and data between l.data_inizio and l.data_fine)
+);
+create policy registrazioni_upd_op on public.registrazioni for update to authenticated
+  using (public.fn_assegnato(lavoro_id) and operaio_id = auth.uid())
+  with check (public.fn_assegnato(lavoro_id) and operaio_id = auth.uid());
+create policy registrazioni_adm on public.registrazioni for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Uso macchinari: segue la registrazione a cui appartiene
+create policy uso_sel on public.uso_macchinari for select to authenticated using (
+  exists (select 1 from public.registrazioni r where r.id = registrazione_id)
+);
+create policy uso_ins_op on public.uso_macchinari for insert to authenticated with check (
+  exists (select 1 from public.registrazioni r where r.id = registrazione_id and r.operaio_id = auth.uid() and public.fn_assegnato(r.lavoro_id))
+);
+create policy uso_del_op on public.uso_macchinari for delete to authenticated using (
+  exists (select 1 from public.registrazioni r where r.id = registrazione_id and r.operaio_id = auth.uid() and public.fn_assegnato(r.lavoro_id))
+);
+create policy uso_adm on public.uso_macchinari for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Assenze: l'operaio vede le proprie; lo staff tutte; scrive l'admin
+create policy assenze_sel on public.assenze for select to authenticated using (public.fn_staff() or (public.fn_operaio() and operaio_id = auth.uid()));
+create policy assenze_adm on public.assenze for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- Timbrature: l'operaio inserisce e legge solo le proprie, non le modifica.
+-- Lo staff le legge tutte; l'admin le approva o corregge.
+create policy timbrature_sel on public.timbrature for select to authenticated using (public.fn_staff() or (public.fn_operaio() and operaio_id = auth.uid()));
+create policy timbrature_ins on public.timbrature for insert to authenticated with check (public.fn_operaio() and operaio_id = auth.uid());
+create policy timbrature_adm on public.timbrature for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+
+-- ---------------------------------------------------------------------
+-- 8. Viste (rispettano la RLS di chi le interroga)
+--    Per l'operaio le colonne di costo risultano 0: le tabelle costi
+--    per lui sono vuote. L'app comunque non gli mostra queste pagine.
+-- ---------------------------------------------------------------------
+
+-- 8a. Bollettini: un totale per lavoro (importi arrotondati a 5 centesimi)
+create view public.v_bollettini with (security_invoker = true) as
+with ore as (
+  select r.lavoro_id,
+         sum(r.minuti) as minuti, sum(r.km) as km,
+         (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo_lavoro,
+         (round(sum(r.km * coalesce(c.tariffa_km, 0)) * 20) / 20)::numeric(10,2) as importo_trasferta
+  from public.registrazioni r
+  left join public.registrazioni_costi c on c.registrazione_id = r.id
+  group by r.lavoro_id
+),
+mac as (
+  select r.lavoro_id,
+         (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2) as importo_macchinari
+  from public.uso_macchinari u
+  join public.registrazioni r on r.id = u.registrazione_id
+  left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+  group by r.lavoro_id
+)
+select l.id, l.data_inizio, l.data_fine, l.stato, l.descrizione,
+       cl.nome as cliente, cl.indirizzo,
+       coalesce(o.minuti, 0)::int as minuti, coalesce(o.km, 0) as km,
+       coalesce(o.importo_lavoro, 0)::numeric(10,2) as importo_lavoro,
+       coalesce(m.importo_macchinari, 0)::numeric(10,2) as importo_macchinari,
+       coalesce(o.importo_trasferta, 0)::numeric(10,2) as importo_trasferta,
+       (coalesce(o.importo_lavoro, 0) + coalesce(m.importo_macchinari, 0) + coalesce(o.importo_trasferta, 0))::numeric(10,2) as totale
+from public.lavori l
+join public.clienti cl on cl.id = l.cliente_id
+left join ore o on o.lavoro_id = l.id
+left join mac m on m.lavoro_id = l.id;
+
+-- 8b. Ore per operaio e giorno: coppie inizio-fine delle timbrature
+--     confrontate con le ore scritte nei bollettini.
+create view public.v_ore_giorno with (security_invoker = true) as
+with t as (
+  select operaio_id,
+         (momento at time zone 'Europe/Zurich')::date as giorno,
+         momento, tipo, corretta,
+         lead(tipo)    over w as tipo_succ,
+         lead(momento) over w as momento_succ,
+         lag(tipo)     over w as tipo_prec,
+         lag(momento)  over w as momento_prec
+  from public.timbrature
+  window w as (partition by operaio_id, (momento at time zone 'Europe/Zurich')::date order by momento)
+),
+timb as (
+  select operaio_id, giorno,
+         min(momento) filter (where tipo = 'inizio') as primo_inizio,
+         max(momento) filter (where tipo = 'fine')   as ultima_fine,
+         coalesce(round(sum(extract(epoch from momento_succ - momento) / 60) filter (where tipo = 'inizio' and tipo_succ = 'fine')), 0)::int as minuti_timbrati,
+         coalesce(round(sum(extract(epoch from momento - momento_prec) / 60) filter (where tipo = 'inizio' and tipo_prec = 'fine')), 0)::int as minuti_pausa,
+         bool_or(corretta) as con_correzioni,
+         bool_or(tipo = 'inizio' and tipo_succ is null) as turno_aperto
+  from t group by operaio_id, giorno
+),
+boll as (
+  select operaio_id, data as giorno, sum(minuti)::int as minuti_bollettini
+  from public.registrazioni group by operaio_id, data
+)
+select coalesce(timb.operaio_id, boll.operaio_id) as operaio_id,
+       coalesce(timb.giorno, boll.giorno) as giorno,
+       timb.primo_inizio, timb.ultima_fine,
+       coalesce(timb.minuti_timbrati, 0) as minuti_timbrati,
+       coalesce(timb.minuti_pausa, 0) as minuti_pausa,
+       coalesce(boll.minuti_bollettini, 0) as minuti_bollettini,
+       coalesce(timb.minuti_timbrati, 0) - coalesce(boll.minuti_bollettini, 0) as differenza,
+       coalesce(timb.con_correzioni, false) as con_correzioni,
+       coalesce(timb.turno_aperto, false) as turno_aperto,
+       exists (select 1 from public.assenze a
+               where a.operaio_id = coalesce(timb.operaio_id, boll.operaio_id)
+                 and coalesce(timb.giorno, boll.giorno) between a.dal and a.al) as in_assenza
+from timb full join boll on boll.operaio_id = timb.operaio_id and boll.giorno = timb.giorno;
+
+-- 8c. Totali per mese: resoconto mensile (1 riga) e annuale (12 righe)
+create view public.v_ore_mese with (security_invoker = true) as
+select operaio_id,
+       date_trunc('month', giorno)::date as mese,
+       count(*) filter (where minuti_timbrati > 0) as giorni_lavorati,
+       sum(minuti_timbrati)::int   as minuti_timbrati,
+       sum(minuti_pausa)::int      as minuti_pausa,
+       sum(minuti_bollettini)::int as minuti_bollettini,
+       sum(differenza)::int        as differenza,
+       count(*) filter (where con_correzioni) as giorni_con_correzioni
+from public.v_ore_giorno
+group by operaio_id, date_trunc('month', giorno);
+
+-- 8d. Giorni di assenza lavorativi (lun-ven) per mese
+create view public.v_assenze_mese with (security_invoker = true) as
+select a.operaio_id, a.tipo,
+       date_trunc('month', d)::date as mese,
+       count(*) as giorni
+from public.assenze a
+cross join lateral generate_series(a.dal, a.al, interval '1 day') d
+where extract(isodow from d) < 6
+group by a.operaio_id, a.tipo, date_trunc('month', d);
+
+-- Esempi
+-- Bollettini di settembre 2026:
+--   select * from v_bollettini where data_inizio between '2026-09-01' and '2026-09-30' and minuti > 0 order by data_inizio, id;
+-- Resoconto mensile di un operaio:
+--   select * from v_ore_giorno where operaio_id = '<uuid>' and giorno between '2026-09-01' and '2026-09-30' order by giorno;
+-- Resoconto annuale:
+--   select * from v_ore_mese where operaio_id = '<uuid>' and mese between '2026-01-01' and '2026-12-01' order by mese;
+
+-- ---------------------------------------------------------------------
+-- 9. Nome utente per il login (account creati dall'amministratore)
+--    In Supabase Auth l'indirizzo e' interno: <username>@utenti.gestionale-giardiniere.ch
+--    Nessuna email viene inviata. Creazione, cambio password, reset 2FA e
+--    blocco degli account passano dalla Edge Function "gestione-utenti".
+-- ---------------------------------------------------------------------
+alter table public.profili add column username text unique
+  check (username ~ '^[a-z0-9._-]{3,30}$');
+
+create or replace function public.trg_nuovo_utente()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.profili (id, nome, cognome, username)
+  values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data ->> 'nome', ''), split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data ->> 'cognome', ''),
+    lower(split_part(new.email, '@', 1))
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+revoke execute on function public.trg_nuovo_utente() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- 10. Password: solo l'amministratore (tramite la funzione) o voi dal database
+--     L'utente non puo' cambiare la propria password, nemmeno chiamando l'API a mano.
+-- ---------------------------------------------------------------------
+create table public.password_autorizzazioni (
+  user_id      uuid primary key references auth.users(id) on delete cascade,
+  valido_fino  timestamptz not null
+);
+alter table public.password_autorizzazioni enable row level security;
+revoke all on public.password_autorizzazioni from anon, authenticated;
+
+create or replace function public.fn_consuma_autorizzazione_pw(p_user uuid)
+returns boolean language plpgsql security definer set search_path = public
+as $$
+declare v_ok uuid;
+begin
+  delete from public.password_autorizzazioni
+  where user_id = p_user and valido_fino > now()
+  returning user_id into v_ok;
+  return v_ok is not null;
+end;
+$$;
+revoke execute on function public.fn_consuma_autorizzazione_pw(uuid) from public, anon, authenticated;
+grant execute on function public.fn_consuma_autorizzazione_pw(uuid) to supabase_auth_admin;
+
+create or replace function public.trg_blocca_cambio_password()
+returns trigger language plpgsql security invoker set search_path = public
+as $$
+begin
+  if new.encrypted_password is not distinct from old.encrypted_password then
+    return new;
+  end if;
+  if current_user in ('postgres', 'supabase_admin') then   -- voi dal database
+    return new;
+  end if;
+  if public.fn_consuma_autorizzazione_pw(new.id) then        -- admin tramite gestione-utenti
+    return new;
+  end if;
+  raise exception 'Il cambio password e'' riservato all''amministratore' using errcode = '42501';
+end;
+$$;
+revoke execute on function public.trg_blocca_cambio_password() from public, anon, authenticated;
+grant execute on function public.trg_blocca_cambio_password() to supabase_auth_admin;
+grant usage on schema public to supabase_auth_admin;
+
+create trigger blocca_cambio_password
+before update of encrypted_password on auth.users
+for each row execute function public.trg_blocca_cambio_password();
+
+-- ---------------------------------------------------------------------
+-- 11. Interruttore 2FA (0 = spento, 1 = obbligatorio) e sabato lavorativo
+-- ---------------------------------------------------------------------
+insert into public.impostazioni (chiave, valore) values ('richiedi_2fa', 0)
+on conflict (chiave) do update set valore = excluded.valore;
+
+create or replace function public.fn_mfa()
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select case
+    when coalesce((select valore from public.impostazioni where chiave = 'richiedi_2fa'), 0) = 0 then true
+    else coalesce(auth.jwt() ->> 'aal', '') = 'aal2'
+  end;
+$$;
+revoke execute on function public.fn_mfa() from public, anon;
+grant execute on function public.fn_mfa() to authenticated;
+-- Per accendere il 2FA: update public.impostazioni set valore = 1 where chiave = 'richiedi_2fa';
+
+-- Assenze contate da lunedi' a sabato
+create or replace view public.v_assenze_mese with (security_invoker = true) as
+select a.operaio_id, a.tipo,
+       date_trunc('month', d)::date as mese,
+       count(*) as giorni
+from public.assenze a
+cross join lateral generate_series(a.dal, a.al, interval '1 day') d
+where extract(isodow from d) < 7
+group by a.operaio_id, a.tipo, date_trunc('month', d);
+
+-- ---------------------------------------------------------------------
+-- 12. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- ---------------------------------------------------------------------
+-- Dashboard Supabase > Authentication > Users > Add user > Create new user:
+--   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo
+-- poi:
+-- update public.profili set ruolo = 'admin', nome = 'Nome', cognome = 'Cognome'
+-- where username = '<username>';

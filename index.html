@@ -1,0 +1,941 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<style>html,body{margin:0}body{-webkit-font-smoothing:antialiased}img{max-width:100%}[hidden]{display:none!important}:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
+<title>Gestionale Giardiniere</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: barra fissa in alto con navigazione per ruolo, contenuto a colonna larga, scheda lavoro in un pannello laterale */
+:root{
+  --bg:#f3f5f0; --surface:#ffffff; --surface-2:#eaeee6; --fg:#1b241e; --muted:#5a665d; --line:#d6ddd2;
+  --accent:#2d6841; --accent-fg:#ffffff; --accent-soft:#dfebe2;
+  --warn:#a35f10; --warn-soft:#f6e8d2; --ok:#2b7448; --ok-soft:#dbeee1; --info:#2c689c; --info-soft:#dce8f3;
+  --paper:#fbfbf8;
+  --font-display:'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --font-body:'IBM Plex Sans', 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-mono:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#111613; --surface:#18201b; --surface-2:#202a23; --fg:#e4ebe5; --muted:#98a69c; --line:#2d3a31;
+  --accent:#7dc394; --accent-fg:#0e1a12; --accent-soft:#1f3527;
+  --warn:#e2a65a; --warn-soft:#3a2b16; --ok:#7dc394; --ok-soft:#1d3324; --info:#88b7e1; --info-soft:#1b2a39;
+  --paper:#1c241f; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#111613; --surface:#18201b; --surface-2:#202a23; --fg:#e4ebe5; --muted:#98a69c; --line:#2d3a31;
+  --accent:#7dc394; --accent-fg:#0e1a12; --accent-soft:#1f3527;
+  --warn:#e2a65a; --warn-soft:#3a2b16; --ok:#7dc394; --ok-soft:#1d3324; --info:#88b7e1; --info-soft:#1b2a39;
+  --paper:#1c241f; color-scheme:dark }
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.45}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--surface)}
+h1,h2,h3{font-family:var(--font-display);text-wrap:balance;margin:0;letter-spacing:-.01em}
+h1{font-size:24px;font-weight:700}
+h2{font-size:18px;font-weight:600}
+h3{font-size:15px;font-weight:600}
+code,.mono{font-family:var(--font-mono);font-size:.92em}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.muted{color:var(--muted)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* Header */
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding-block:10px}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:700;font-size:17px;white-space:nowrap}
+.brand svg{flex:none}
+nav{display:flex;gap:4px;flex-wrap:wrap;flex:1;min-width:0}
+.tab{border:0;background:none;padding:7px 12px;border-radius:7px;cursor:pointer;color:var(--muted);font-weight:500}
+.tab:hover{background:var(--surface-2);color:var(--fg)}
+.tab[aria-current="page"]{background:var(--accent-soft);color:var(--accent)}
+.who{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.who select{padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--fg);max-width:220px}
+.demo{background:var(--surface-2);border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.demo .wrap{padding-block:6px}
+
+main .wrap{padding-block:20px 56px;display:flex;flex-direction:column;gap:16px}
+
+/* Controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--surface);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:500;text-decoration:none;color:var(--fg);white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn.dashed{border-style:dashed;width:100%;color:var(--accent);border-color:var(--accent)}
+.btn.danger{background:var(--warn);border-color:var(--warn);color:var(--surface)}
+.btn.danger-text{color:var(--warn);border-color:var(--warn)}
+.linkbtn{border:0;background:none;color:var(--accent);cursor:pointer;padding:0;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.icon-btn{width:34px;height:34px;display:inline-grid;place-items:center;border:1px solid var(--line);background:var(--surface);border-radius:8px;cursor:pointer;font-size:18px;line-height:1;flex:none}
+.icon-btn:hover{border-color:var(--muted)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--surface);padding:6px 12px;cursor:pointer;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.field label,.lbl{font-size:12.5px;font-weight:600;color:var(--muted)}
+input[type=text],input[type=number],input[type=date],input[type=time],input:not([type]),select,textarea{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);min-width:0;width:100%}
+textarea{min-height:70px;resize:vertical}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.row.tight{gap:6px;align-items:center;flex-wrap:nowrap}
+.row.tight input{width:90px;flex:none}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--fg)}
+.check input{width:18px;height:18px;accent-color:var(--accent)}
+.err{color:var(--warn);font-size:13px;margin:0}
+
+/* Pills */
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.programmato{background:var(--surface-2);color:var(--muted)}
+.pill.incorso{background:var(--info-soft);color:var(--info)}
+.pill.completato{background:var(--ok-soft);color:var(--ok)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.corr{background:var(--info-soft);color:var(--info)}
+
+/* Toolbar + agenda */
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;justify-content:space-between}
+.month{display:flex;align-items:center;gap:8px}
+.month h1{min-width:190px;text-align:center}
+.legend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;min-width:0}
+.leg{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13px;cursor:pointer}
+.leg i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+.leg.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
+.leg.off{opacity:.45}
+.leg.static{cursor:default}
+.leg-vac{font-size:12.5px;color:var(--muted);padding:3px 9px;border:1px dashed var(--muted);border-radius:6px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.cal-h{padding:8px 10px;font-size:11.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);background:var(--surface-2);border-bottom:1px solid var(--line);font-weight:600}
+.day{min-height:120px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.cal > :nth-child(7n){border-right:0}
+.day.wknd{background:color-mix(in srgb,var(--surface-2) 45%,var(--surface))}
+.day.out{background:var(--surface-2)}
+.day.out .num{opacity:.5}
+.day.today{box-shadow:inset 0 0 0 2px var(--accent)}
+.num{font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--muted);padding:0 2px}
+.today .num{color:var(--accent);font-weight:600}
+.num .wd{display:none}
+.chip{display:flex;align-items:center;gap:5px;width:100%;border:0;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 15%,var(--surface));color:var(--fg);font-size:12.5px;padding:3px 6px;border-radius:4px;cursor:pointer;text-align:left;min-width:0}
+.chip:hover{background:color-mix(in srgb,var(--c) 27%,var(--surface))}
+.chip.cont-l{border-left-width:0;padding-left:9px;margin-left:-7px;width:calc(100% + 7px);border-top-left-radius:0;border-bottom-left-radius:0}
+.chip.cont-r{margin-right:-7px;width:calc(100% + 7px);border-top-right-radius:0;border-bottom-right-radius:0}
+.chip.cont-l.cont-r{width:calc(100% + 14px)}
+.chip.done .chip-t{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--fg) 40%,transparent)}
+.chip-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip-s{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.dots{display:inline-flex;gap:2px;flex:none}
+.dots i{width:7px;height:7px;border-radius:50%;display:block}
+.warn-dot{width:15px;height:15px;border-radius:50%;background:var(--warn);color:var(--surface);font-size:10.5px;font-weight:700;display:inline-grid;place-items:center;flex:none}
+.vac{font-size:12px;padding:2px 6px;border:1px dashed var(--c);border-radius:4px;color:var(--muted);background:repeating-linear-gradient(135deg,transparent 0 6px,color-mix(in srgb,var(--c) 12%,transparent) 6px 12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hint{font-size:13px;color:var(--muted);margin:0}
+
+/* Giornata */
+.giornata{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:start}
+.g-main,.g-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0;font-weight:600}
+.status{display:flex;flex-direction:column;gap:2px;padding:14px 16px;border-radius:10px;background:var(--surface);border:1px solid var(--line)}
+.status.on{background:var(--ok-soft);border-color:var(--ok)}
+.status strong{font-size:16px}
+.status span{font-size:13.5px;color:var(--muted)}
+.tbtns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tbtn{height:76px;border-radius:12px;border:2px solid var(--accent);background:var(--accent);color:var(--accent-fg);font-family:var(--font-display);font-size:22px;font-weight:700;cursor:pointer}
+.tbtn.fine{background:var(--surface);color:var(--accent)}
+.tbtn:disabled{border-color:var(--line);background:var(--surface-2);color:var(--muted);cursor:not-allowed}
+.tlist{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.tlist li{display:grid;grid-template-columns:52px 54px minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);font-size:14px}
+.tlist li:first-child{border-top:0}
+.tlist .t-ora{font-variant-numeric:tabular-nums;font-weight:600}
+.tlist .t-l{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+details.corr{border:1px dashed var(--line);border-radius:10px;padding:10px 14px;background:var(--surface)}
+details.corr summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.corr-form{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.jcard{border:1px solid var(--line);border-left:4px solid var(--c);border-radius:10px;background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.jcard .jid{font-family:var(--font-mono);font-size:12.5px;color:var(--muted)}
+.jcard-a{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+
+/* Tables */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+th{text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface-2);white-space:nowrap}
+td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:middle}
+tr:first-child td{border-top:0}
+.n{text-align:right;white-space:nowrap}
+tr.flag td{background:var(--warn-soft)}
+tr.vacrow td{background:var(--surface-2);color:var(--muted)}
+tfoot td{font-weight:700;border-top:2px solid var(--line)}
+td .mono{white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.stat b{display:block;font-family:var(--font-display);font-size:22px;font-variant-numeric:tabular-nums}
+.stat span{font-size:12.5px;color:var(--muted)}
+.stat.warn{border-color:var(--warn);background:var(--warn-soft)}
+.filters{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.filters .grow{flex:1}
+
+/* Settings */
+.set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px;align-items:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.card p{margin:0}
+.swatch{width:16px;height:16px;border-radius:50%;display:inline-block;vertical-align:-3px;background:var(--c)}
+td input[type=number]{width:96px}
+
+/* Drawer */
+.drawer-wrap{position:fixed;inset:0;z-index:50}
+.scrim{position:absolute;inset:0;background:rgba(8,14,10,.5)}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:min(540px,100%);background:var(--bg);overflow-y:auto;padding:calc(env(safe-area-inset-top,0px) + 18px) max(20px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 36px) 20px;display:flex;flex-direction:column;gap:16px;box-shadow:-12px 0 40px rgba(0,0,0,.18)}
+.d-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.jid-big{font-family:var(--font-mono);font-size:13px;color:var(--muted);margin:0 0 4px}
+dl.facts{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px 12px;margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px}
+dl.facts dt{color:var(--muted);font-size:13px}
+dl.facts dd{margin:0}
+.team{display:flex;flex-wrap:wrap;gap:6px}
+.team span{display:inline-flex;align-items:center;gap:5px;font-size:13.5px}
+.team i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.regs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.regs li{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:9px 12px;display:flex;flex-direction:column;gap:2px;font-size:14px}
+.regs .r-top{display:flex;justify-content:space-between;gap:8px}
+.regs .r-sub{font-size:13px;color:var(--muted)}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.macrow{display:flex;gap:6px;align-items:center}
+.macrow select{flex:1}
+.macrow input{width:90px;flex:none}
+.warnbox{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:13.5px}
+.idprev{font-family:var(--font-mono);font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.ops-pick{display:flex;flex-wrap:wrap;gap:8px}
+.ops-pick label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 12px 5px 8px;background:var(--surface);cursor:pointer;font-size:14px}
+.ops-pick input{accent-color:var(--accent)}
+.ops-pick i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+
+/* Paper */
+.paper{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:22px;display:flex;flex-direction:column;gap:16px;font-size:14px}
+.paper-h{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid var(--fg);padding-bottom:12px}
+.paper-h .firm{font-family:var(--font-display);font-weight:700;font-size:16px}
+.paper table{font-size:13.5px}
+.paper th{background:transparent}
+.paper .tot td{font-weight:700;border-top:2px solid var(--fg)}
+.fine-print{font-size:12px;color:var(--muted);margin:0}
+
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;z-index:80;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+
+@media (max-width:860px){ .giornata{grid-template-columns:1fr} }
+@media (max-width:700px){
+  .cal{grid-template-columns:1fr}
+  .cal-h{display:none}
+  .day{min-height:0;border-right:0}
+  .day.out,.day.empty{display:none}
+  .num .wd{display:inline}
+  .chip.cont-l,.chip.cont-r,.chip.cont-l.cont-r{margin:0;width:100%;border-left-width:3px;padding-left:6px;border-radius:4px}
+  .month h1{min-width:0;font-size:20px}
+  dl.facts{grid-template-columns:1fr}
+  dl.facts dt{margin-top:4px}
+}
+@media (prefers-reduced-motion:no-preference){ .drawer{animation:slide .18s ease-out} @keyframes slide{from{transform:translateX(24px);opacity:.6}to{transform:none;opacity:1}} }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--accent)"/><path d="M7 18c0-6 4-10 12-11-1 8-5 12-11 12m0-1 6-6" fill="none" stroke="var(--accent-fg)" stroke-width="1.8" stroke-linecap="round"/></svg>
+      Gestionale Giardiniere
+    </div>
+    <nav id="nav" aria-label="Sezioni"></nav>
+    <label class="who" for="who">Accesso come <select id="who"></select></label>
+  </div>
+</header>
+<div class="demo"><div class="wrap">Prototipo con dati di esempio · dati generati per novembre e dicembre 2026 · oggi: giovedì 3.12.2026 · login con 2FA e salvataggio su Supabase arrivano nella versione reale</div></div>
+<main><div class="wrap" id="app"></div></main>
+<div class="drawer-wrap" id="drawer-wrap" hidden><div class="scrim" data-act="close"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Dettaglio"></aside></div>
+<div id="toast" hidden></div>
+
+<script>
+const TODAY = '2026-12-03';
+const LS = 'gestionale-giardiniere-proto-v2';
+const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
+const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
+const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
+const RUOLI = {admin:'Amministratore', operaio:'Operaio', amministrazione:'Amministrazione'};
+const STATI = {programmato:'Programmato', 'in corso':'In corso', completato:'Completato'};
+const NAV = {
+  admin: [['agenda','Agenda'],['resoconto','Resoconto ore'],['bollettini','Bollettini'],['impostazioni','Impostazioni']],
+  operaio: [['giornata','La mia giornata'],['agenda','Agenda']],
+  amministrazione: [['bollettini','Bollettini'],['resoconto','Resoconto ore']]
+};
+
+/* ---------- helpers ---------- */
+const pad = n => String(n).padStart(2,'0');
+const parseD = s => { const [y,m,d] = s.split('-').map(Number); return new Date(Date.UTC(y,m-1,d)); };
+const iso = d => d.toISOString().slice(0,10);
+const addDays = (s,n) => { const d = parseD(s); d.setUTCDate(d.getUTCDate()+n); return iso(d); };
+const dow = s => (parseD(s).getUTCDay()+6)%7;
+const fmtD = s => { const [y,m,d] = s.split('-'); return `${+d}.${+m}.${y}`; };
+const fmtShort = s => { const [,m,d] = s.split('-'); return `${+d}.${+m}.`; };
+const monthStart = (y,m) => `${y}-${pad(m+1)}-01`;
+const monthEnd = (y,m) => addDays(m===11 ? `${y+1}-01-01` : `${y}-${pad(m+2)}-01`, -1);
+const toMin = hhmm => { const [h,m] = hhmm.split(':').map(Number); return h*60+m; };
+const fromMin = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+const hm = min => { const s = min<0?'-':''; min = Math.abs(Math.round(min)); return s+Math.floor(min/60)+':'+pad(min%60); };
+const r05 = n => Math.round(n*20)/20;
+const chf = n => { const [i,d] = Math.abs(n).toFixed(2).split('.'); return (n<0?'-':'')+i.replace(/\B(?=(\d{3})+(?!\d))/g,"'")+'.'+d; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const daysBetween = (a,b) => { const out=[]; for(let d=a; d<=b; d=addDays(d,1)) out.push(d); return out; };
+const mapsUrl = q => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+
+/* ---------- dati di esempio ---------- */
+function seed(){
+  const clienti = {
+    Bianchi:{nome:'Fam. Bianchi', ind:'Via Cantonale 12, Lostallo'},
+    Fontana:{nome:'Anna Fontana', ind:'Strada Vecchia 4, Cama'},
+    Ferrari:{nome:'Fam. Ferrari', ind:'Via ai Grotti 9, Grono'},
+    Colombo:{nome:'Condominio Colombo', ind:'Piazza 2, Roveredo'},
+    Galli:{nome:'Pietro Galli', ind:'Via Monda 21, San Vittore'},
+    Rossi:{nome:'Fam. Rossi', ind:'Via dei Prati 5, Cama'},
+    Conti:{nome:'Elena Conti', ind:'Nucleo 7, Soazza'},
+    Ricci:{nome:'Renato Ricci', ind:'Via Lumino 30, Lumino'},
+    Marino:{nome:'Albergo Marino', ind:'Via San Bernardino 15, Mesocco'},
+    Greco:{nome:'Luisa Greco', ind:'Via Cervia 3, Roveredo'},
+    Moretti:{nome:'Fam. Moretti', ind:'Monti di Leggia, Leggia'},
+    Bruno:{nome:'Studio Bruno', ind:'Viale Stazione 18, Bellinzona'},
+    Costa:{nome:'Giorgio Costa', ind:'Via Pian San Giacomo 2, Mesocco'}
+  };
+  Object.assign(clienti, {
+    Pedrazzini:{nome:'Fam. Pedrazzini', ind:'Via Cantonale 40, Mesocco'},
+    Zanetti:{nome:'Ristorante Zanetti', ind:'Piazza 6, Grono'},
+    Righetti:{nome:'Fam. Righetti', ind:'Via al Ponte 3, Leggia'},
+    Tognola:{nome:'Casa anziani Tognola', ind:'Via Ospedale 1, San Vittore'}
+  });
+  // Generatore pseudo-casuale con seme fisso: stessi dati a ogni ripristino
+  let semeN = 20261203;
+  const rnd = () => (semeN = (semeN * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+  const q15 = m => Math.max(15, Math.round(m / 15) * 15);
+  const OPS = ['marco','luca','sara','giovanni','andrea'];
+  const vac = [
+    {op:'luca', dal:'2026-11-16', al:'2026-11-20'},
+    {op:'sara', dal:'2026-12-14', al:'2026-12-18'},
+    {op:'giovanni', dal:'2026-12-21', al:'2026-12-31'},
+    {op:'andrea', dal:'2026-12-28', al:'2026-12-31'}
+  ];
+  const inVac = (op,d) => vac.some(v => v.op===op && v.dal<=d && d<=v.al);
+  const FESTIVI = ['2026-12-08','2026-12-25','2026-12-26'];
+  const TIPI = [
+    {n:'Raccolta foglie', h:5, mac:{soff:120}, sq:1},
+    {n:'Raccolta foglie e pulizia aiuole', h:6, mac:{soff:90, tosa:30}, sq:2},
+    {n:'Potatura siepi', h:6, mac:{dece:90}, sq:1},
+    {n:'Potatura alberi da frutto', h:7, mac:{moto:90}, sq:1},
+    {n:'Taglio legna', h:7, mac:{moto:180}, sq:2, gg:2},
+    {n:'Chiusura invernale del giardino', h:4, mac:{}, sq:1},
+    {n:'Protezione piante dal gelo', h:3, mac:{}, sq:1},
+    {n:'Pulizia grondaie', h:3, mac:{soff:30}, sq:1},
+    {n:'Abbattimento albero', h:8, mac:{moto:240, esca:60}, sq:2},
+    {n:'Messa a dimora alberi', h:7, mac:{esca:120}, sq:2, gg:3},
+    {n:'Sgombero neve', h:3, mac:{}, sq:1, dic:true},
+    {n:'Decorazioni natalizie', h:5, mac:{}, sq:2, dic:true}
+  ];
+  const cognomi = Object.keys(clienti);
+  const busy = new Set(), perGiorno = {}, jobs = [];
+  for(let d = '2026-11-02'; d <= '2026-12-31'; d = addDays(d,1)){
+    const wd = dow(d);
+    if(wd===6 || FESTIVI.includes(d)) continue;
+    const sabato = wd===5;
+    if(sabato && rnd() > 0.3) continue;           // d'inverno il sabato si lavora di rado
+    const free = OPS.filter(o => !inVac(o,d) && !busy.has(o+d)).sort(() => rnd()-0.5);
+    let creati = 0;
+    while(free.length){
+      if(sabato && creati>=1) break;
+      if(d!==TODAY && rnd() < 0.1){ free.shift(); continue; }   // giornata in magazzino
+      const dic = d >= '2026-12-01';
+      const tipo = pick(TIPI.filter(t => dic || !t.dic));
+      const team = free.splice(0, Math.min(sabato ? 1 : tipo.sq, free.length));
+      const days = [d];
+      const gg = tipo.gg && !sabato ? 1 + Math.floor(rnd() * tipo.gg) : 1;
+      while(days.length < gg){
+        const nd = addDays(days[days.length-1], 1);
+        if(dow(nd) >= 5 || FESTIVI.includes(nd) || team.some(o => inVac(o,nd))) break;
+        days.push(nd);
+      }
+      days.slice(1).forEach(x => team.forEach(o => busy.add(o+x)));
+      const cog = pick(cognomi), nn = (perGiorno[d] = (perGiorno[d]||0) + 1);
+      const [y,m,g] = d.split('-'), end = days[days.length-1];
+      const stato = end < TODAY ? 'completato' : (d <= TODAY ? 'in corso' : 'programmato');
+      const regs = [];
+      for(const dd of days){
+        if(dd >= TODAY) continue;
+        team.forEach((o,i) => {
+          const mac = {};
+          if(i===0) for(const [k,v] of Object.entries(tipo.mac)) mac[k] = q15(v * (0.7 + rnd()*0.6));
+          regs.push({data:dd, op:o, min:q15(tipo.h*60 + (rnd()-0.5)*90), mac, km: i===0 ? Math.round(8 + rnd()*37) : 0});
+        });
+      }
+      jobs.push({id:`${g}-${m}-${y}-${pad(nn)}-${cog}`, start:d, end, cog, ops:team, stato, dur:tipo.h*team.length*days.length, note:(sabato?'Sabato: ':'') + tipo.n, regs});
+      creati++;
+    }
+  }
+  // Timbrature coerenti con le ore registrate (piccole differenze, qualche correzione)
+  const timb = [], T = (op,d,min,tipo,luogo,corr=false) => timb.push({op, d, ora:fromMin(min), tipo, luogo, corr});
+  for(const op of OPS){
+    const giorni = {};
+    for(const j of jobs) for(const r of j.regs) if(r.op===op){ (giorni[r.data] = giorni[r.data] || {min:0, luogo:j.id}).min += r.min; }
+    for(const [d, x] of Object.entries(giorni)){
+      const start = 7*60 + 15 + Math.floor(rnd()*30);
+      let worked = x.min + Math.round((rnd()*30 - 8) / 5) * 5;
+      if(rnd() < 0.08) worked += 45;
+      const corr = rnd() < 0.06, mattino = 12*60 - start, pausa = 45 + Math.floor(rnd()*3)*5;
+      if(worked <= mattino){ T(op,d,start,'I','Magazzino',corr); T(op,d,start+worked,'F',x.luogo); }
+      else { T(op,d,start,'I','Magazzino',corr); T(op,d,12*60,'F',x.luogo); T(op,d,12*60+pausa,'I',x.luogo); T(op,d,12*60+pausa+worked-mattino,'F','Magazzino'); }
+    }
+    const oggi = jobs.find(j => j.start<=TODAY && TODAY<=j.end && j.ops.includes(op));
+    if(oggi){ const s0 = 7*60 + 20 + Math.floor(rnd()*15); T(op,TODAY,s0,'I','Magazzino'); T(op,TODAY,12*60,'F',oggi.id); T(op,TODAY,12*60+45,'I',oggi.id); }
+  }
+  return {
+    users:[
+      {id:'paolo', nome:'Paolo', ruolo:'admin', colore:'#4f6157'},
+      {id:'laura', nome:'Laura', ruolo:'amministrazione', colore:'#4f6157'},
+      {id:'marco', nome:'Marco', ruolo:'operaio', colore:'#3f8f4f', costo:65},
+      {id:'luca', nome:'Luca', ruolo:'operaio', colore:'#2f72b0', costo:60},
+      {id:'sara', nome:'Sara', ruolo:'operaio', colore:'#c46a1c', costo:60},
+      {id:'giovanni', nome:'Giovanni', ruolo:'operaio', colore:'#8a4fb0', costo:55},
+      {id:'andrea', nome:'Andrea', ruolo:'operaio', colore:'#c0394f', costo:55}
+    ],
+    mac:[
+      {id:'tosa', nome:'Tosaerba', costo:10},
+      {id:'soff', nome:'Soffiatore', costo:8},
+      {id:'dece', nome:'Decespugliatore', costo:9},
+      {id:'moto', nome:'Motosega', costo:12},
+      {id:'esca', nome:'Mini escavatore', costo:45}
+    ],
+    km:0.80,
+    clienti,
+    jobs,
+    vac,
+    timb
+  };
+}
+
+let S;
+const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', drawer:null};
+function load(){
+  try{ const raw = localStorage.getItem(LS); if(raw){ const o = JSON.parse(raw); if(o && o.S && Array.isArray(o.S.jobs)){ S = o.S; if(o.uid) st.uid = o.uid; return; } } }catch(e){}
+  S = seed();
+}
+function save(){ try{ localStorage.setItem(LS, JSON.stringify({S, uid:st.uid})); }catch(e){} }
+
+const user = id => S.users.find(u => u.id === id);
+const me = () => user(st.uid) || S.users[0];
+const role = () => me().ruolo;
+const uname = id => user(id)?.nome || id;
+const color = id => user(id)?.colore || '#888';
+const operai = () => S.users.filter(u => u.ruolo === 'operaio');
+const jobDays = j => daysBetween(j.start, j.end);
+const onVac = (op,d) => S.vac.some(v => v.op === op && v.dal <= d && d <= v.al);
+const cliente = j => S.clienti[j.cog] || {nome:j.cog, ind:''};
+const findJob = id => S.jobs.find(j => j.id === id);
+const visOp = op => role()==='operaio' ? op===st.uid : (!st.filter || op===st.filter);
+const visJob = j => role()==='operaio' ? j.ops.includes(st.uid) : (!st.filter || j.ops.includes(st.filter));
+const pillCls = s => s.replace(' ','');
+
+function jobCost(j){
+  let min=0, lav=0, km=0; const mac={};
+  for(const r of j.regs){
+    min += r.min; lav += r.min/60 * (user(r.op)?.costo || 0); km += r.km || 0;
+    for(const [k,v] of Object.entries(r.mac || {})) mac[k] = (mac[k]||0) + v;
+  }
+  let macTot = 0;
+  const macL = Object.entries(mac).map(([k,v]) => { const m = S.mac.find(x=>x.id===k) || {nome:k,costo:0}; const imp = r05(v/60*m.costo); macTot += imp; return {nome:m.nome, min:v, costo:m.costo, imp}; });
+  lav = r05(lav); const tras = r05(km*S.km);
+  return {min, lav, macL, macTot, km, tras, tot: lav+macTot+tras};
+}
+function myTimb(op,d){ return S.timb.filter(t => t.op===op && t.d===d).sort((a,b) => a.ora<b.ora?-1:a.ora>b.ora?1:0); }
+function dayCalc(op,d){
+  const ts = myTimb(op,d); let work=0, pause=0, curI=null, lastF=null, first=null, last=null;
+  for(const t of ts){
+    const m = toMin(t.ora);
+    if(t.tipo==='I'){ if(curI===null){ if(lastF!==null) pause += m-lastF; curI = m; if(first===null) first = t.ora; } }
+    else if(curI!==null){ work += m-curI; curI = null; lastF = m; last = t.ora; }
+  }
+  const boll = S.jobs.flatMap(j => j.regs).filter(r => r.op===op && r.data===d).reduce((a,r) => a+r.min, 0);
+  return {ts, work, pause, open:curI!==null, first, last, corr:ts.some(t=>t.corr), boll};
+}
+
+/* ---------- render ---------- */
+function render(){
+  const r = role();
+  if(!NAV[r].some(n => n[0]===st.view)) st.view = NAV[r][0][0];
+  document.getElementById('nav').innerHTML = NAV[r].map(([k,l]) => `<button class="tab" data-act="view" data-v="${k}" ${st.view===k?'aria-current="page"':''}>${l}</button>`).join('');
+  document.getElementById('who').innerHTML = S.users.map(u => `<option value="${u.id}" ${u.id===st.uid?'selected':''}>${esc(u.nome)} · ${RUOLI[u.ruolo]}</option>`).join('');
+  const v = {agenda:viewAgenda, giornata:viewGiornata, bollettini:viewBollettini, resoconto:viewResoconto, impostazioni:viewImpostazioni}[st.view];
+  document.getElementById('app').innerHTML = v();
+  renderDrawer();
+}
+
+function chip(j,d){
+  const days = jobDays(j), n = days.length, i = days.indexOf(d)+1;
+  const warn = j.ops.some(o => onVac(o,d));
+  const cls = ['chip', n>1&&i>1?'cont-l':'', n>1&&i<n?'cont-r':'', j.stato==='completato'?'done':''].join(' ');
+  const title = `${j.id} · ${STATI[j.stato]} · ${j.ops.map(uname).join(', ')}${warn?' · operaio in vacanza':''}`;
+  return `<button class="${cls}" style="--c:${color(j.ops[0])}" data-act="job" data-id="${esc(j.id)}" title="${esc(title)}">${warn?'<span class="warn-dot" aria-label="Conflitto vacanza">!</span>':''}<span class="chip-t">${esc(j.cog)}</span>${n>1?`<span class="chip-s">${i}/${n}</span>`:''}<span class="dots">${j.ops.map(o=>`<i style="background:${color(o)}"></i>`).join('')}</span></button>`;
+}
+function dayCell(d,first,last){
+  const out = d<first || d>last, wk = dow(d)===6;
+  const vacs = S.vac.filter(v => v.dal<=d && d<=v.al && visOp(v.op));
+  const js = S.jobs.filter(j => j.start<=d && d<=j.end && visJob(j)).sort((a,b) => a.start<b.start?-1:a.start>b.start?1:(a.id<b.id?-1:1));
+  const empty = !vacs.length && !js.length && d!==TODAY;
+  return `<div class="day${out?' out':''}${wk?' wknd':''}${d===TODAY?' today':''}${empty?' empty':''}"><div class="num"><span class="wd">${GG[dow(d)]} </span>${+d.slice(8)}${d===TODAY?' · oggi':''}</div>${vacs.map(v=>`<div class="vac" style="--c:${color(v.op)}">${esc(uname(v.op))} · vacanza</div>`).join('')}${js.map(j=>chip(j,d)).join('')}</div>`;
+}
+function viewAgenda(){
+  const r = role(), first = monthStart(st.y,st.m), last = monthEnd(st.y,st.m);
+  let cells = '';
+  for(let d = addDays(first,-dow(first)), end = addDays(last,6-dow(last)); d<=end; d = addDays(d,1)) cells += dayCell(d,first,last);
+  const legend = r==='admin'
+    ? operai().map(o => `<button class="leg${st.filter===o.id?' on':''}${st.filter&&st.filter!==o.id?' off':''}" data-act="filter" data-op="${o.id}" style="--c:${o.colore}" aria-pressed="${st.filter===o.id}"><i></i>${esc(o.nome)}</button>`).join('') + '<span class="leg-vac">Vacanza</span>'
+    : `<span class="leg static" style="--c:${me().colore}"><i></i>I miei lavori</span><span class="leg-vac">Vacanza</span>`;
+  return `<section class="toolbar">
+    <div class="month"><button class="icon-btn" data-act="month" data-d="-1" aria-label="Mese precedente">‹</button><h1>${MESI[st.m]} ${st.y}</h1><button class="icon-btn" data-act="month" data-d="1" aria-label="Mese successivo">›</button><button class="btn ghost sm" data-act="today">Oggi</button></div>
+    <div class="legend">${legend}</div>
+    ${r==='admin'?'<button class="btn primary" data-act="new">+ Nuovo lavoro</button>':''}
+  </section>
+  <div class="cal">${GG.map(g=>`<div class="cal-h">${g}</div>`).join('')}${cells}</div>
+  <p class="hint">${r==='admin'?'Clic su un operaio per filtrare. ':''}Clic su un lavoro per aprire la scheda. Bordo = primo operaio, pallini = squadra, 1/2 = giorno del lavoro, <b>!</b> = operaio assegnato ma in vacanza.</p>`;
+}
+
+function jobCard(j){
+  const cl = cliente(j);
+  return `<article class="jcard" style="--c:${color(j.ops[0])}"><div class="jid">${esc(j.id)}</div><strong>${esc(cl.nome)}</strong><div class="muted">${esc(cl.ind)}</div><div>${esc(j.note||'')} · ${j.dur} h stimate <span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></div>
+  <div class="jcard-a"><button class="btn sm primary" data-act="job" data-id="${esc(j.id)}">Apri scheda</button>${cl.ind?`<a class="btn sm ghost" href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">Mappa</a>`:''}</div></article>`;
+}
+function luogoOptions(jobs, sel){
+  return jobs.map(j => `<option value="${esc(j.id)}" ${sel===j.id?'selected':''}>${esc(j.id)}</option>`).join('') + `<option value="Magazzino" ${sel==='Magazzino'?'selected':''}>Magazzino</option><option value="Altro">Altro…</option>`;
+}
+function viewGiornata(){
+  const u = me(), ts = myTimb(u.id,TODAY), lastT = ts[ts.length-1], on = !!lastT && lastT.tipo==='I';
+  const jobs = S.jobs.filter(j => j.start<=TODAY && TODAY<=j.end && j.ops.includes(u.id));
+  const c = dayCalc(u.id,TODAY);
+  const sel = lastT ? lastT.luogo : (jobs[0] ? 'Magazzino' : 'Magazzino');
+  return `<div class="giornata">
+  <section class="g-main">
+    <div><p class="eyebrow">${GIORNI_LUNGHI[dow(TODAY)]} ${+TODAY.slice(8)} ${MESI[+TODAY.slice(5,7)-1].toLowerCase()} ${TODAY.slice(0,4)}</p><h1>Ciao ${esc(u.nome)}</h1></div>
+    ${onVac(u.id,TODAY)?'<div class="warnbox">Oggi risulti in vacanza.</div>':''}
+    <div class="status${on?' on':''}" aria-live="polite">${on?`<strong>In servizio dalle ${lastT.ora}</strong><span>Luogo: ${esc(lastT.luogo)}</span>`:`<strong>Fuori servizio</strong><span>${lastT?`Ultima timbratura: fine alle ${lastT.ora}`:'Nessuna timbratura oggi'}</span>`}</div>
+    <div class="field"><label for="t-luogo">Luogo della timbratura</label><select id="t-luogo">${luogoOptions(jobs, sel)}</select></div>
+    <div class="field" id="t-nota-f" hidden><label for="t-nota">Dove ti trovi?</label><input id="t-nota" type="text" placeholder="Es. vivaio a Grono"></div>
+    <div class="tbtns"><button class="tbtn" data-act="timb" data-t="I" ${on?'disabled':''}>Inizio</button><button class="tbtn fine" data-act="timb" data-t="F" ${on?'':'disabled'}>Fine</button></div>
+    <h2>Timbrature di oggi</h2>
+    ${ts.length?`<ul class="tlist">${ts.map(t=>`<li><span class="t-ora">${t.ora}</span><span>${t.tipo==='I'?'Inizio':'Fine'}</span><span class="t-l">${esc(t.luogo)}</span>${t.corr?'<span class="pill corr">corretta</span>':'<span></span>'}</li>`).join('')}</ul>`:'<p class="muted">Ancora nessuna timbratura.</p>'}
+    <p class="muted" style="margin:0">Ore registrate finora: <b>${hm(c.work)}</b>${c.open?' + turno in corso':''} · pause ${hm(c.pause)}</p>
+    <details class="corr"><summary>Correggi una timbratura dimenticata</summary>
+      <form id="corrform" class="corr-form">
+        <div class="row"><div class="field"><label for="c-tipo">Tipo</label><select id="c-tipo"><option value="I">Inizio</option><option value="F">Fine</option></select></div>
+        <div class="field"><label for="c-ora">Ora</label><input id="c-ora" type="time" required value="07:30"></div></div>
+        <div class="field"><label for="c-luogo">Luogo</label><select id="c-luogo">${luogoOptions(jobs,'Magazzino')}</select></div>
+        <button class="btn" type="submit">Aggiungi correzione</button>
+        <p class="muted" style="margin:0;font-size:13px">La correzione resta segnata e l'amministratore la vede nel resoconto.</p>
+      </form></details>
+  </section>
+  <section class="g-side"><h2>I miei lavori di oggi</h2>${jobs.map(jobCard).join('') || '<p class="muted">Nessun lavoro assegnato oggi.</p>'}</section>
+  </div>`;
+}
+
+function period(){
+  if(st.bMode==='mese') return [monthStart(st.by,st.bm), monthEnd(st.by,st.bm), `${MESI[st.bm]} ${st.by}`];
+  const a = st.bWeek, b = addDays(a,6); return [a, b, `Settimana ${fmtShort(a)} – ${fmtD(b)}`];
+}
+function bollRows(){
+  const [a,b] = period();
+  return S.jobs.filter(j => j.start>=a && j.start<=b && j.regs.length).sort((x,y) => x.start<y.start?-1:x.start>y.start?1:(x.id<y.id?-1:1)).map(j => ({j, c:jobCost(j)}));
+}
+function viewBollettini(){
+  const [,,label] = period(), rows = bollRows();
+  const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,tot:0});
+  const done = rows.filter(r => r.j.stato==='completato').length;
+  return `<section class="toolbar"><div><h1>Bollettini</h1><p class="muted" style="margin:2px 0 0">Lavori con ore registrate, per data di inizio. Costi visibili solo ad amministratore e amministrazione.</p></div></section>
+  <section class="filters">
+    <div class="seg" role="group" aria-label="Periodo"><button data-act="bmode" data-m="mese" aria-pressed="${st.bMode==='mese'}">Mese</button><button data-act="bmode" data-m="sett" aria-pressed="${st.bMode==='sett'}">Settimana</button></div>
+    <div class="month"><button class="icon-btn" data-act="bnav" data-d="-1" aria-label="Periodo precedente">‹</button><strong style="min-width:200px;text-align:center">${label}</strong><button class="icon-btn" data-act="bnav" data-d="1" aria-label="Periodo successivo">›</button></div>
+    <span class="grow"></span>
+    <button class="btn" data-act="csv-b" ${rows.length?'':'disabled'}>Copia CSV</button>
+  </section>
+  <div class="stats">
+    <div class="stat"><b>${rows.length}</b><span>bollettini nel periodo</span></div>
+    <div class="stat"><b>${done}</b><span>lavori completati</span></div>
+    <div class="stat"><b>${hm(tot.min)}</b><span>ore di lavoro</span></div>
+    <div class="stat"><b>${chf(tot.tot)}</b><span>totale CHF, IVA esclusa</span></div>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Totale CHF</th><th></th></tr></thead>
+    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Nessun lavoro con ore registrate in questo periodo.</td></tr>'}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="3">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
+  </table></div>
+  <p class="hint">Nella versione reale: PDF del singolo bollettino e ZIP di tutto il periodo, scaricati in locale.</p>`;
+}
+
+function resRows(y=st.ry, m=st.rm){
+  const op = st.rOp, a = monthStart(y,m), b = monthEnd(y,m);
+  return daysBetween(a,b).map(d => {
+    const vac = onVac(op,d) && dow(d)<5, c = dayCalc(op,d);
+    if(!vac && !c.ts.length && !c.boll) return null;
+    return {d, vac, ...c, diff: c.work - c.boll};
+  }).filter(Boolean);
+}
+function viewResoconto(){
+  if(!user(st.rOp)) st.rOp = operai()[0].id;
+  const head = resHead();
+  if(st.rMode==='anno') return head + viewResAnno();
+  const rows = resRows();
+  const worked = rows.filter(r => !r.vac || r.ts.length);
+  const tot = worked.reduce((t,r) => ({w:t.w+r.work, b:t.b+r.boll, p:t.p+r.pause}), {w:0,b:0,p:0});
+  const flags = worked.filter(r => !r.open && Math.abs(r.diff)>=30).length;
+  const vacDays = rows.filter(r => r.vac).length;
+  return head + `<div class="stats">
+    <div class="stat"><b>${hm(tot.w)}</b><span>ore timbrate</span></div>
+    <div class="stat"><b>${hm(tot.b)}</b><span>ore nei bollettini</span></div>
+    <div class="stat${flags?' warn':''}"><b>${flags}</b><span>giorni da verificare</span></div>
+    <div class="stat"><b>${vacDays}</b><span>giorni di vacanza</span></div>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Giorno</th><th>Inizio</th><th>Fine</th><th class="n">Pause</th><th class="n">Ore timbrate</th><th class="n">Ore bollettini</th><th class="n">Differenza</th><th>Note</th></tr></thead>
+    <tbody>${rows.map(r => {
+      if(r.vac && !r.ts.length) return `<tr class="vacrow"><td>${GG[dow(r.d)]} ${fmtShort(r.d)}</td><td colspan="7">Vacanza</td></tr>`;
+      const flag = !r.open && Math.abs(r.diff)>=30;
+      const notes = [r.open?'<span class="pill incorso">in corso</span>':'', flag?'<span class="pill warn">da verificare</span>':'', r.corr?'<span class="pill corr">corretta</span>':''].join(' ');
+      return `<tr class="${flag?'flag':''}"><td>${GG[dow(r.d)]} ${fmtShort(r.d)}</td><td>${r.first||'–'}</td><td>${r.open?'–':(r.last||'–')}</td><td class="n">${hm(r.pause)}</td><td class="n">${hm(r.work)}</td><td class="n">${hm(r.boll)}</td><td class="n"><b>${r.open?'–':(r.diff>0?'+':'')+hm(r.diff)}</b></td><td>${notes}</td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="muted">Nessuna timbratura in questo mese.</td></tr>'}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="3">Totale mese</td><td class="n">${hm(tot.p)}</td><td class="n">${hm(tot.w)}</td><td class="n">${hm(tot.b)}</td><td class="n">${(tot.w-tot.b>0?'+':'')+hm(tot.w-tot.b)}</td><td></td></tr></tfoot>`:''}
+  </table></div>
+  <p class="hint">Soglia "da verificare" di esempio: differenza di almeno 30 minuti. Pause e straordinari: regole ancora da definire. Nella versione reale: PDF del resoconto mensile.</p>`;
+}
+function resHead(){
+  const anno = st.rMode==='anno';
+  return `<section class="toolbar"><div><h1>Resoconto ore</h1><p class="muted" style="margin:2px 0 0">Ore dalle timbrature, confrontate con le ore scritte nei bollettini.</p></div></section>
+  <section class="filters">
+    <div class="field" style="flex:0 0 200px"><label for="r-op">Operaio</label><select id="r-op">${operai().map(o=>`<option value="${o.id}" ${o.id===st.rOp?'selected':''}>${esc(o.nome)}</option>`).join('')}</select></div>
+    <div class="seg" role="group" aria-label="Periodo" style="align-self:flex-end"><button data-act="rmode" data-m="mese" aria-pressed="${!anno}">Mese</button><button data-act="rmode" data-m="anno" aria-pressed="${anno}">Anno</button></div>
+    <div class="month" style="align-self:flex-end"><button class="icon-btn" data-act="rnav" data-d="-1" aria-label="Periodo precedente">‹</button><strong style="min-width:160px;text-align:center">${anno ? st.ry : MESI[st.rm]+' '+st.ry}</strong><button class="icon-btn" data-act="rnav" data-d="1" aria-label="Periodo successivo">›</button></div>
+    <span class="grow"></span>
+    <button class="btn" data-act="csv-r" style="align-self:flex-end">Copia CSV</button>
+  </section>`;
+}
+function annoRows(){
+  return MESI.map((n,m) => {
+    const rs = resRows(st.ry,m), w = rs.filter(r => !r.vac || r.ts.length);
+    return {n, m, giorni:w.filter(r=>r.work>0).length, work:w.reduce((a,r)=>a+r.work,0), boll:w.reduce((a,r)=>a+r.boll,0), vac:rs.filter(r=>r.vac&&!r.ts.length).length, corr:w.filter(r=>r.corr).length};
+  });
+}
+function viewResAnno(){
+  const rows = annoRows();
+  const t = rows.reduce((a,r)=>({giorni:a.giorni+r.giorni, work:a.work+r.work, boll:a.boll+r.boll, vac:a.vac+r.vac, corr:a.corr+r.corr}), {giorni:0,work:0,boll:0,vac:0,corr:0});
+  const sign = d => (d>0?'+':'')+hm(d);
+  return `<div class="stats">
+    <div class="stat"><b>${t.giorni}</b><span>giorni lavorati nel ${st.ry}</span></div>
+    <div class="stat"><b>${hm(t.work)}</b><span>ore timbrate</span></div>
+    <div class="stat"><b>${hm(t.boll)}</b><span>ore nei bollettini</span></div>
+    <div class="stat"><b>${t.vac}</b><span>giorni di vacanza</span></div>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Mese</th><th class="n">Giorni lavorati</th><th class="n">Ore timbrate</th><th class="n">Ore bollettini</th><th class="n">Differenza</th><th class="n">Giorni vacanza</th><th class="n">Con correzioni</th></tr></thead>
+    <tbody>${rows.map(r => `<tr${r.giorni||r.vac||r.boll?'':' class="vacrow"'}><td><button class="linkbtn" data-act="rgo" data-m="${r.m}">${r.n}</button></td><td class="n">${r.giorni}</td><td class="n">${hm(r.work)}</td><td class="n">${hm(r.boll)}</td><td class="n">${sign(r.work-r.boll)}</td><td class="n">${r.vac}</td><td class="n">${r.corr}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Totale ${st.ry}</td><td class="n">${t.giorni}</td><td class="n">${hm(t.work)}</td><td class="n">${hm(t.boll)}</td><td class="n">${sign(t.work-t.boll)}</td><td class="n">${t.vac}</td><td class="n">${t.corr}</td></tr></tfoot>
+  </table></div>
+  <p class="hint">Clic su un mese per il dettaglio giorno per giorno. Nella versione reale: PDF del resoconto annuale.</p>`;
+}
+
+function viewImpostazioni(){
+  return `<section class="toolbar"><div><h1>Impostazioni</h1><p class="muted" style="margin:2px 0 0">Visibili solo all'amministratore. Le modifiche si applicano subito ai calcoli.</p></div></section>
+  <div class="set-grid">
+    <section class="card"><h2>Squadra</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Nome</th><th>Ruolo</th><th class="n">Tariffa CHF/h</th></tr></thead>
+      <tbody>${S.users.map(u=>`<tr><td><span class="swatch" style="--c:${u.colore}"></span> ${esc(u.nome)}</td><td>${RUOLI[u.ruolo]}</td><td class="n">${u.ruolo==='operaio'?`<input type="number" min="0" step="0.5" id="tar-${u.id}" data-set="tariffa" data-id="${u.id}" value="${u.costo}" aria-label="Tariffa ${esc(u.nome)}">`:'<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted" style="font-size:13px">La tariffa dell'operaio entra nel totale del bollettino ma non viene stampata per nome.</p>
+    </section>
+    <section class="card"><h2>Macchinari</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Macchinario</th><th class="n">CHF/h</th></tr></thead>
+      <tbody>${S.mac.map(m=>`<tr><td>${esc(m.nome)}</td><td class="n"><input type="number" min="0" step="0.5" id="mac-${m.id}" data-set="mac" data-id="${m.id}" value="${m.costo}" aria-label="Costo ${esc(m.nome)}"></td></tr>`).join('')}</tbody></table></div>
+      <form id="macform" class="row"><div class="field"><label for="nm-nome">Nuovo macchinario</label><input id="nm-nome" type="text" required placeholder="Es. Arieggiatore"></div><div class="field" style="flex:0 0 110px"><label for="nm-costo">CHF/h</label><input id="nm-costo" type="number" min="0" step="0.5" required></div><button class="btn" type="submit">Aggiungi</button></form>
+    </section>
+    <section class="card"><h2>Trasferta</h2>
+      <div class="row tight"><input type="number" min="0" step="0.05" id="km-rate" data-set="km" value="${S.km.toFixed(2)}" aria-label="Tariffa trasferta"><span>CHF per km</span></div>
+      <p class="muted" style="font-size:13px">Da decidere con il giardiniere: a km, a forfait o a tempo.</p>
+    </section>
+    <section class="card"><h2>Vacanze programmate</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Operaio</th><th>Dal</th><th>Al</th><th class="n">Giorni</th><th></th></tr></thead>
+      <tbody>${S.vac.map((v,i)=>`<tr><td><span class="swatch" style="--c:${color(v.op)}"></span> ${esc(uname(v.op))}</td><td>${fmtD(v.dal)}</td><td>${fmtD(v.al)}</td><td class="n">${daysBetween(v.dal,v.al).filter(d=>dow(d)<5).length}</td><td class="n"><button class="btn sm ghost" data-act="rmvac" data-i="${i}">Rimuovi</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nessuna vacanza inserita.</td></tr>'}</tbody></table></div>
+      <form id="vacform" class="row">
+        <div class="field"><label for="v-op">Operaio</label><select id="v-op">${operai().map(o=>`<option value="${o.id}">${esc(o.nome)}</option>`).join('')}</select></div>
+        <div class="field"><label for="v-dal">Dal</label><input id="v-dal" type="date" required value="2027-01-11"></div>
+        <div class="field"><label for="v-al">Al</label><input id="v-al" type="date" required value="2027-01-15"></div>
+        <button class="btn" type="submit">Aggiungi</button>
+      </form>
+    </section>
+    <section class="card"><h2>Dati di esempio</h2><p class="muted">Le modifiche fatte nel prototipo restano solo in questo browser.</p><div><button class="btn" data-act="reset">Ripristina i dati di esempio</button></div></section>
+  </div>`;
+}
+
+/* ---------- drawer ---------- */
+function renderDrawer(){
+  const wrap = document.getElementById('drawer-wrap'), dr = document.getElementById('drawer');
+  if(!st.drawer){ wrap.hidden = true; dr.innerHTML = ''; document.body.style.overflow = ''; return; }
+  const t = st.drawer.type;
+  if(t==='job' && !findJob(st.drawer.id)){ st.drawer = null; return renderDrawer(); }
+  dr.innerHTML = t==='job' ? drawerJob(findJob(st.drawer.id)) : t==='new' ? drawerNew() : t==='boll' ? drawerBoll(findJob(st.drawer.id)) : drawerText();
+  wrap.hidden = false; document.body.style.overflow = 'hidden';
+  if(t==='new') updateNewPreview();
+}
+const head = (small, title) => `<div class="d-head"><div>${small?`<p class="jid-big">${small}</p>`:''}<h2>${title}</h2></div><button class="icon-btn" data-act="close" aria-label="Chiudi">×</button></div>`;
+
+function macRow(){ return `<div class="macrow"><select name="mac" aria-label="Macchinario">${S.mac.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select><input name="macmin" type="number" min="0" step="15" placeholder="min" aria-label="Minuti di uso"><span class="muted">min</span><button type="button" class="icon-btn" data-act="rmmac" aria-label="Rimuovi macchinario">×</button></div>`; }
+
+function drawerJob(j){
+  const r = role(), cl = cliente(j), days = jobDays(j), admin = r==='admin';
+  const canReg = admin || (r==='operaio' && j.ops.includes(st.uid));
+  const conflicts = j.ops.filter(o => days.some(d => onVac(o,d)));
+  const c = jobCost(j);
+  const regs = j.regs.slice().sort((a,b) => a.data<b.data?-1:1);
+  const dayDefault = days.includes(TODAY) ? TODAY : days[0];
+  return `${head(esc(j.id), esc(cl.nome))}
+  <div class="row" style="align-items:center">${admin?`<div class="field" style="flex:0 0 180px"><label for="j-stato">Stato</label><select id="j-stato" data-id="${esc(j.id)}">${Object.entries(STATI).map(([k,l])=>`<option value="${k}" ${k===j.stato?'selected':''}>${l}</option>`).join('')}</select></div>`:`<span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span>`}</div>
+  <dl class="facts">
+    <dt>Luogo</dt><dd>${esc(cl.ind)||'–'}${cl.ind?` · <a href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">apri mappa</a>`:''}</dd>
+    <dt>Date</dt><dd>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)} (${days.length} giorni)`:fmtD(j.start)}</dd>
+    <dt>Durata stimata</dt><dd>${j.dur} h</dd>
+    <dt>Squadra</dt><dd><div class="team">${j.ops.map(o=>`<span style="--c:${color(o)}"><i></i>${esc(uname(o))}</span>`).join('')}</div></dd>
+    <dt>Lavoro</dt><dd>${esc(j.note)||'–'}</dd>
+  </dl>
+  ${conflicts.length?`<div class="warnbox">In vacanza durante il lavoro: ${conflicts.map(uname).join(', ')}.</div>`:''}
+  <section style="display:flex;flex-direction:column;gap:10px"><h3>Ore registrate</h3>
+  ${regs.length?`<ul class="regs">${regs.map(x=>`<li style="--c:${color(x.op)}"><div class="r-top"><strong>${fmtShort(x.data)} · ${esc(uname(x.op))}</strong><span>${hm(x.min)} h</span></div><div class="r-sub">${Object.entries(x.mac).map(([k,v])=>`${esc(S.mac.find(m=>m.id===k)?.nome||k)} ${hm(v)} h`).join(' · ') || 'Nessun macchinario'}${x.km?` · trasferta ${x.km} km`:''}</div></li>`).join('')}</ul>`:'<p class="muted" style="margin:0">Ancora nessuna ora registrata.</p>'}
+  </section>
+  ${admin && regs.length?`<section class="box"><h3>Riepilogo costi</h3><div class="tbl-wrap"><table><tbody>
+    <tr><td>Lavoro (${hm(c.min)} h)</td><td class="n">${chf(c.lav)}</td></tr>
+    ${c.macL.map(m=>`<tr><td>${esc(m.nome)} (${hm(m.min)} h × ${chf(m.costo)})</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
+    ${c.km?`<tr><td>Trasferta (${c.km} km × ${chf(S.km)})</td><td class="n">${chf(c.tras)}</td></tr>`:''}
+    </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
+    <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Vedi bollettino</button></div></section>`:''}
+  ${canReg?`<form id="regform" class="box" data-id="${esc(j.id)}">
+    <h3>Registra lavoro</h3>
+    <div class="row">
+      <div class="field"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
+      ${admin?`<div class="field"><label for="rf-op">Operaio</label><select id="rf-op">${j.ops.map(o=>`<option value="${o}">${esc(uname(o))}</option>`).join('')}</select></div>`:''}
+    </div>
+    <div class="field"><span class="lbl">Tempo totale impiegato</span><div class="row tight"><input id="rf-h" type="number" min="0" max="16" placeholder="ore" inputmode="numeric" aria-label="Ore"><span>h</span><input id="rf-m" type="number" min="0" max="59" step="5" placeholder="min" inputmode="numeric" aria-label="Minuti"><span>min</span></div></div>
+    <div class="field"><span class="lbl">Macchinari usati${admin?'':' (senza prezzi)'}</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
+    <div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta</label><div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div></div>
+    <p class="err" id="rf-err" hidden></p>
+    <div class="row"><button class="btn" type="submit" value="salva">Salva</button><button class="btn primary" type="submit" value="chiudi">Salva e chiudi lavoro</button></div>
+  </form>`:''}
+  ${admin ? (st.drawer.confirmDel
+    ? `<section class="box" style="border-color:var(--warn)"><p style="margin:0"><b>Eliminare ${esc(j.id)}?</b> Vengono cancellate anche ${regs.length===1?'la registrazione di ore':`le ${regs.length} registrazioni di ore`} collegate. L'operazione non si può annullare.</p><div class="row"><button class="btn danger" data-act="del" data-id="${esc(j.id)}">Elimina definitivamente</button><button class="btn" data-act="delno">Annulla</button></div></section>`
+    : `<div><button class="btn sm danger-text" data-act="delask">Elimina lavoro</button></div>`) : ''}`;
+}
+
+function drawerNew(){
+  return `${head('Nuovo lavoro','Crea lavoro')}
+  <form id="newform" class="box">
+    <div class="field"><span class="lbl">ID generato</span><div class="idprev" id="nf-id">–</div></div>
+    <div class="row">
+      <div class="field"><label for="nf-cog">Cognome cliente</label><input id="nf-cog" type="text" list="nf-clienti" required autocomplete="off" placeholder="Es. Rossi"><datalist id="nf-clienti">${Object.keys(S.clienti).map(k=>`<option value="${esc(k)}">`).join('')}</datalist></div>
+      <div class="field"><label for="nf-nome">Nome / ragione sociale</label><input id="nf-nome" type="text" placeholder="Es. Fam. Rossi"></div>
+    </div>
+    <div class="field"><label for="nf-ind">Indirizzo</label><input id="nf-ind" type="text" placeholder="Via, numero, località"></div>
+    <div class="row">
+      <div class="field"><label for="nf-start">Data inizio</label><input id="nf-start" type="date" required value="${TODAY}"></div>
+      <div class="field"><label for="nf-end">Data fine</label><input id="nf-end" type="date" required value="${TODAY}"></div>
+      <div class="field" style="flex:0 0 110px"><label for="nf-dur">Ore stimate</label><input id="nf-dur" type="number" min="0.5" step="0.5" value="4" required></div>
+    </div>
+    <div class="field"><span class="lbl">Squadra</span><div class="ops-pick">${operai().map(o=>`<label style="--c:${o.colore}"><input type="checkbox" name="ops" value="${o.id}" id="nf-op-${o.id}"><i></i>${esc(o.nome)}</label>`).join('')}</div></div>
+    <div class="warnbox" id="nf-warn" hidden></div>
+    <div class="field"><label for="nf-note">Descrizione del lavoro</label><textarea id="nf-note" placeholder="Es. Taglio erba e siepi"></textarea></div>
+    <p class="err" id="nf-err" hidden></p>
+    <div><button class="btn primary" type="submit">Crea lavoro</button></div>
+  </form>`;
+}
+const cleanCog = s => s.trim().replace(/\s+/g,' ').split(' ').map(w => w ? w[0].toUpperCase()+w.slice(1) : w).join('');
+function nextId(start, cog){
+  const [y,m,d] = start.split('-'); let nn = S.jobs.filter(j => j.start===start).length + 1;
+  const make = n => `${d}-${m}-${y}-${pad(n)}-${cog}`;
+  while(S.jobs.some(j => j.id.startsWith(`${d}-${m}-${y}-${pad(nn)}-`))) nn++;
+  return make(nn);
+}
+function updateNewPreview(){
+  const f = document.getElementById('newform'); if(!f) return;
+  const cog = cleanCog(f.querySelector('#nf-cog').value), start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
+  f.querySelector('#nf-id').textContent = start && cog ? nextId(start,cog) : (start ? nextId(start,'Cognome') : '–');
+  const known = S.clienti[cog];
+  if(known){ const n = f.querySelector('#nf-nome'), i = f.querySelector('#nf-ind'); if(!n.value) n.value = known.nome; if(!i.value) i.value = known.ind; }
+  const ops = [...f.querySelectorAll('input[name=ops]:checked')].map(x => x.value);
+  const msgs = [];
+  if(start && end && end < start) msgs.push('La data di fine è prima della data di inizio.');
+  if(start && end && end >= start){
+    const days = daysBetween(start,end);
+    for(const o of ops){ const v = days.filter(d => onVac(o,d)); if(v.length) msgs.push(`${uname(o)} è in vacanza ${v.length===1?'il '+fmtD(v[0]):'dal '+fmtD(v[0])+' al '+fmtD(v[v.length-1])}.`); }
+  }
+  const w = f.querySelector('#nf-warn'); w.hidden = !msgs.length; w.textContent = msgs.join(' ');
+}
+
+function drawerBoll(j){
+  const cl = cliente(j), c = jobCost(j), days = jobDays(j);
+  const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d); return {d, ops:[...new Set(rs.map(r=>uname(r.op)))], min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
+  return `${head('Anteprima bollettino', esc(j.id))}
+  <article class="paper">
+    <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
+    <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div></div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
+    <table><thead><tr><th>Giornata</th><th>Squadra</th><th class="n">Ore</th></tr></thead><tbody>${byDay.map(x=>`<tr><td>${GG[dow(x.d)]} ${fmtD(x.d)}</td><td>${esc(x.ops.join(', '))}</td><td class="n">${hm(x.min)}</td></tr>`).join('')}</tbody></table>
+    <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
+      <tr><td>Lavoro di giardinaggio</td><td class="n">${hm(c.min)} h</td><td class="n">–</td><td class="n">${chf(c.lav)}</td></tr>
+      ${c.macL.map(m=>`<tr><td>${esc(m.nome)}</td><td class="n">${hm(m.min)} h</td><td class="n">${chf(m.costo)}/h</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
+      ${c.km?`<tr><td>Trasferta</td><td class="n">${c.km} km</td><td class="n">${chf(S.km)}/km</td><td class="n">${chf(c.tras)}</td></tr>`:''}
+      <tr class="tot"><td colspan="3">Totale</td><td class="n">${chf(c.tot)}</td></tr>
+    </tbody></table>
+    <p class="fine-print">Importi IVA esclusa, arrotondati a 5 centesimi. La tariffa dei singoli operai non è riportata.</p>
+  </article>
+  <p class="hint">Nella versione reale questo foglio si scarica in PDF.</p>`;
+}
+function drawerText(){
+  const t = st.drawer;
+  return `${head('', esc(t.title))}<p class="muted" style="margin:0">La copia automatica non è riuscita: seleziona il testo e copialo.</p><textarea id="copytext" style="min-height:300px;font-family:var(--font-mono);font-size:12.5px" readonly>${esc(t.text)}</textarea>`;
+}
+
+/* ---------- azioni ---------- */
+let toastT;
+function toast(msg){ const el = document.getElementById('toast'); el.textContent = msg; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => el.hidden = true, 2200); }
+function copyText(title, text){
+  const fallback = () => { st.drawer = {type:'text', title, text}; renderDrawer(); const ta = document.getElementById('copytext'); if(ta){ ta.focus(); ta.select(); } };
+  try{ navigator.clipboard.writeText(text).then(() => toast('CSV copiato negli appunti'), fallback); }catch(e){ fallback(); }
+}
+function nowHM(){ const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function timbra(tipo){
+  const sel = document.getElementById('t-luogo').value;
+  let luogo = sel;
+  if(sel==='Altro'){ const n = document.getElementById('t-nota').value.trim(); if(!n){ document.getElementById('t-nota').focus(); toast('Scrivi dove ti trovi'); return; } luogo = 'Altro: ' + n; }
+  const ts = myTimb(st.uid, TODAY), last = ts[ts.length-1];
+  let ora = nowHM();
+  if(last && toMin(ora) <= toMin(last.ora)) ora = fromMin(Math.min(toMin(last.ora)+1, 1439));
+  S.timb.push({op:st.uid, d:TODAY, ora, tipo, luogo, corr:false});
+  save(); render(); toast(tipo==='I' ? `Inizio timbrato alle ${ora}` : `Fine timbrata alle ${ora}`);
+}
+
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if(!a) return;
+  const act = a.dataset.act;
+  if(a.tagName==='A') return;
+  switch(act){
+    case 'view': st.view = a.dataset.v; st.drawer = null; render(); window.scrollTo(0,0); break;
+    case 'month': st.m += +a.dataset.d; if(st.m<0){st.m=11;st.y--;} if(st.m>11){st.m=0;st.y++;} render(); break;
+    case 'today': st.y = 2026; st.m = 11; render(); break;
+    case 'filter': st.filter = st.filter===a.dataset.op ? null : a.dataset.op; render(); break;
+    case 'job': st.drawer = {type:'job', id:a.dataset.id}; renderDrawer(); break;
+    case 'new': st.drawer = {type:'new'}; renderDrawer(); setTimeout(() => document.getElementById('nf-cog')?.focus(), 30); break;
+    case 'boll': st.drawer = {type:'boll', id:a.dataset.id}; renderDrawer(); break;
+    case 'close': st.drawer = null; renderDrawer(); break;
+    case 'addmac': document.getElementById('macrows').insertAdjacentHTML('beforeend', macRow()); break;
+    case 'rmmac': a.closest('.macrow').remove(); break;
+    case 'timb': timbra(a.dataset.t); break;
+    case 'bmode': st.bMode = a.dataset.m; render(); break;
+    case 'bnav':
+      if(st.bMode==='mese'){ st.bm += +a.dataset.d; if(st.bm<0){st.bm=11;st.by--;} if(st.bm>11){st.bm=0;st.by++;} }
+      else st.bWeek = addDays(st.bWeek, 7*(+a.dataset.d));
+      render(); break;
+    case 'rmode': st.rMode = a.dataset.m; render(); break;
+    case 'rgo': st.rMode = 'mese'; st.rm = +a.dataset.m; render(); break;
+    case 'delask': st.drawer.confirmDel = true; renderDrawer(); break;
+    case 'delno': st.drawer.confirmDel = false; renderDrawer(); break;
+    case 'del': { const id = a.dataset.id; S.jobs = S.jobs.filter(j => j.id !== id); st.drawer = null; save(); render(); toast(`Lavoro ${id} eliminato`); break; }
+    case 'rnav': if(st.rMode==='anno'){ st.ry += +a.dataset.d; render(); break; } st.rm += +a.dataset.d; if(st.rm<0){st.rm=11;st.ry--;} if(st.rm>11){st.rm=0;st.ry++;} render(); break;
+    case 'csv-b': {
+      const lines = ['ID;Cliente;Inizio;Fine;Stato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Totale CHF'];
+      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.tot.toFixed(2)].join(';'));
+      copyText('Bollettini · CSV', lines.join('\n')); break; }
+    case 'csv-r': {
+      if(st.rMode==='anno'){
+        const L = ['Operaio;Mese;Giorni lavorati;Ore timbrate;Ore bollettini;Differenza;Giorni vacanza;Con correzioni'];
+        for(const r of annoRows()) L.push([uname(st.rOp), `${r.n} ${st.ry}`, r.giorni, hm(r.work), hm(r.boll), hm(r.work-r.boll), r.vac, r.corr].join(';'));
+        copyText('Resoconto annuale · CSV', L.join('\n')); break;
+      }
+      const lines = ['Operaio;Giorno;Inizio;Fine;Pause;Ore timbrate;Ore bollettini;Differenza;Note'];
+      for(const r of resRows()) lines.push([uname(st.rOp), fmtD(r.d), r.first||'', r.open?'':(r.last||''), hm(r.pause), hm(r.work), hm(r.boll), r.open?'':hm(r.diff), [r.vac&&!r.ts.length?'vacanza':'', r.corr?'corretta':'', r.open?'in corso':''].filter(Boolean).join(', ')].join(';'));
+      copyText('Resoconto ore · CSV', lines.join('\n')); break; }
+    case 'rmvac': S.vac.splice(+a.dataset.i, 1); save(); render(); toast('Vacanza rimossa'); break;
+    case 'reset': S = seed(); st.drawer = null; save(); render(); toast('Dati di esempio ripristinati'); break;
+  }
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if(t.id==='who'){ st.uid = t.value; st.view = null; st.drawer = null; st.filter = null; save(); render(); window.scrollTo(0,0); return; }
+  if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; save(); render(); toast('Stato aggiornato'); return; }
+  if(t.id==='r-op'){ st.rOp = t.value; render(); return; }
+  if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
+  if(t.id==='rf-tr'){ document.getElementById('rf-km-row').hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); return; }
+  if(t.closest('#newform')){ updateNewPreview(); return; }
+  if(t.dataset.set){
+    const v = parseFloat(t.value); if(isNaN(v) || v<0){ toast('Valore non valido'); return; }
+    if(t.dataset.set==='tariffa') user(t.dataset.id).costo = v;
+    if(t.dataset.set==='mac') S.mac.find(m => m.id===t.dataset.id).costo = v;
+    if(t.dataset.set==='km') S.km = v;
+    save(); toast('Salvato');
+  }
+});
+document.addEventListener('input', e => { if(e.target.closest('#newform')) updateNewPreview(); });
+document.addEventListener('keydown', e => { if(e.key==='Escape' && st.drawer){ st.drawer = null; renderDrawer(); } });
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target;
+  if(f.id==='regform'){
+    const j = findJob(f.dataset.id), err = f.querySelector('#rf-err');
+    const h = parseInt(f.querySelector('#rf-h').value || '0', 10), m = parseInt(f.querySelector('#rf-m').value || '0', 10);
+    const min = (isNaN(h)?0:h)*60 + (isNaN(m)?0:m);
+    if(min <= 0){ err.textContent = 'Inserisci il tempo impiegato (ore e/o minuti).'; err.hidden = false; return; }
+    const mac = {};
+    for(const row of f.querySelectorAll('.macrow')){ const id = row.querySelector('select').value, v = parseInt(row.querySelector('input').value || '0', 10); if(v>0) mac[id] = (mac[id]||0) + v; }
+    const km = f.querySelector('#rf-tr').checked ? (parseFloat(f.querySelector('#rf-km').value) || 0) : 0;
+    const op = role()==='admin' ? f.querySelector('#rf-op').value : st.uid;
+    j.regs.push({data:f.querySelector('#rf-data').value, op, min, mac, km});
+    const chiudi = e.submitter && e.submitter.value==='chiudi';
+    if(chiudi) j.stato = 'completato'; else if(j.stato==='programmato') j.stato = 'in corso';
+    save(); render(); toast(chiudi ? 'Salvato, lavoro completato' : 'Ore salvate');
+    return;
+  }
+  if(f.id==='newform'){
+    const err = f.querySelector('#nf-err');
+    const cog = cleanCog(f.querySelector('#nf-cog').value), start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
+    const ops = [...f.querySelectorAll('input[name=ops]:checked')].map(x => x.value);
+    const problems = [];
+    if(!cog) problems.push('il cognome del cliente');
+    if(!start || !end || end < start) problems.push('date valide');
+    if(!ops.length) problems.push('almeno un operaio');
+    if(problems.length){ err.textContent = 'Manca: ' + problems.join(', ') + '.'; err.hidden = false; return; }
+    const nome = f.querySelector('#nf-nome').value.trim(), ind = f.querySelector('#nf-ind').value.trim();
+    if(!S.clienti[cog]) S.clienti[cog] = {nome: nome || cog, ind};
+    else { if(nome) S.clienti[cog].nome = nome; if(ind) S.clienti[cog].ind = ind; }
+    const id = nextId(start, cog);
+    S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), regs:[]});
+    const [y,mm] = start.split('-').map(Number); st.y = y; st.m = mm-1;
+    st.drawer = {type:'job', id}; save(); render(); toast(`Creato ${id}`);
+    return;
+  }
+  if(f.id==='corrform'){
+    const ora = f.querySelector('#c-ora').value; if(!ora) return;
+    S.timb.push({op:st.uid, d:TODAY, ora, tipo:f.querySelector('#c-tipo').value, luogo:f.querySelector('#c-luogo').value==='Altro'?'Altro':f.querySelector('#c-luogo').value, corr:true});
+    save(); render(); toast('Correzione aggiunta e segnata');
+    return;
+  }
+  if(f.id==='macform'){
+    const nome = f.querySelector('#nm-nome').value.trim(), costo = parseFloat(f.querySelector('#nm-costo').value);
+    if(!nome || isNaN(costo)) return;
+    S.mac.push({id:'m'+Date.now().toString(36), nome, costo}); save(); render(); toast('Macchinario aggiunto');
+    return;
+  }
+  if(f.id==='vacform'){
+    const op = f.querySelector('#v-op').value, dal = f.querySelector('#v-dal').value, al = f.querySelector('#v-al').value;
+    if(!dal || !al || al < dal){ toast('Controlla le date'); return; }
+    S.vac.push({op, dal, al}); S.vac.sort((a,b) => a.dal<b.dal?-1:1); save(); render(); toast('Vacanza aggiunta');
+  }
+});
+
+load();
+render();
+</script>
+</body>
+</html>
