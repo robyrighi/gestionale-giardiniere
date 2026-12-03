@@ -1780,6 +1780,227 @@ for each row execute function public.trg_blocca_cambio_email();
 revoke execute on function public.trg_blocca_cambio_email() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
+-- 21. Anagrafica clienti e luoghi di lavoro
+-- ---------------------------------------------------------------------
+-- 21. Anagrafica clienti: un cliente (chi paga) puo' avere piu' luoghi di lavoro (dove si lavora)
+create table public.luoghi_lavoro (
+  id            bigint generated always as identity primary key,
+  cliente_id    bigint not null references public.clienti(id) on delete cascade,
+  nome          text not null default 'Principale',      -- es. Stabile A, Casa di vacanza
+  indirizzo     text not null,                           -- via, numero, localita' (come oggi in clienti.indirizzo)
+  note_accesso  text,                                    -- es. chiave dal custode, cane in giardino
+  contatto      text,                                    -- persona e telefono sul posto
+  ordine        int not null default 1,
+  attivo        boolean not null default true,
+  created_at    timestamptz not null default now(),
+  unique (cliente_id, nome)
+);
+create index luoghi_lavoro_cliente_idx on public.luoghi_lavoro (cliente_id);
+
+alter table public.clienti add column note text;   -- note fisse sul cliente (oltre a note_fisse esistente)
+
+alter table public.lavori add column luogo_id bigint references public.luoghi_lavoro(id);
+create index lavori_luogo_idx on public.lavori (luogo_id);
+
+-- dati esistenti: un luogo "Principale" per ogni cliente con il suo indirizzo
+insert into public.luoghi_lavoro (cliente_id, nome, indirizzo)
+select id, 'Principale', coalesce(indirizzo, '') from public.clienti;
+update public.lavori l set luogo_id = g.id
+from public.luoghi_lavoro g where g.cliente_id = l.cliente_id and g.nome = 'Principale' and l.luogo_id is null;
+
+-- un nuovo cliente riceve subito il luogo principale
+create or replace function public.trg_cliente_luogo_principale()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.luoghi_lavoro (cliente_id, nome, indirizzo) values (new.id, 'Principale', coalesce(new.indirizzo, ''))
+  on conflict (cliente_id, nome) do nothing;
+  return new;
+end;
+$$;
+create trigger cliente_luogo_principale after insert on public.clienti
+for each row execute function public.trg_cliente_luogo_principale();
+
+-- il luogo del lavoro deve essere del suo cliente; se manca, si usa il primo luogo attivo
+create or replace function public.trg_lavori_luogo()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if new.luogo_id is null then
+    select id into new.luogo_id from public.luoghi_lavoro
+     where cliente_id = new.cliente_id and attivo order by ordine, id limit 1;
+  elsif not exists (select 1 from public.luoghi_lavoro where id = new.luogo_id and cliente_id = new.cliente_id) then
+    raise exception 'Il luogo di lavoro non appartiene a questo cliente';
+  end if;
+  return new;
+end;
+$$;
+create trigger lavori_luogo before insert or update of luogo_id, cliente_id on public.lavori
+for each row execute function public.trg_lavori_luogo();
+
+-- il luogo fa parte del bollettino: cambiarlo su un lavoro fatturato e' bloccato, e ritira l'approvazione
+create or replace function public.trg_blocco_fatturato_lavoro()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if public.fn_lavoro_fatturato(old.id) and
+     (old.stato, old.cliente_id, old.luogo_id, old.data_inizio, old.data_fine, old.trasferta_tipo, old.discarica_quantita, old.discarica_unita, old.approvato_il)
+     is distinct from
+     (new.stato, new.cliente_id, new.luogo_id, new.data_inizio, new.data_fine, new.trasferta_tipo, new.discarica_quantita, new.discarica_unita, new.approvato_il) then
+    raise exception 'Bollettino gia'' fatturato: annullare prima la fattura';
+  end if;
+  return new;
+end;
+$$;
+
+-- permessi: admin tutto; amministrazione legge; l'operaio vede solo i luoghi dei suoi lavori
+alter table public.luoghi_lavoro enable row level security;
+create policy luoghi_sel on public.luoghi_lavoro for select to authenticated using (
+  public.fn_staff()
+  or exists (select 1 from public.lavori l where l.luogo_id = luoghi_lavoro.id and public.fn_assegnato(l.id))
+);
+create policy luoghi_adm on public.luoghi_lavoro for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+-- l'amministrazione puo' aggiornare solo indirizzo di fatturazione ed e-mail
+create or replace function public.aggiorna_fatturazione_cliente(p_cliente_id bigint, p_nome text, p_via text, p_npa text, p_localita text, p_paese text default 'CH', p_email text default null)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_staff() then raise exception 'Non autorizzato'; end if;
+  update public.clienti
+     set fatt_nome = nullif(trim(p_nome), ''), fatt_via = nullif(trim(p_via), ''), fatt_npa = nullif(trim(p_npa), ''),
+         fatt_localita = nullif(trim(p_localita), ''), fatt_paese = coalesce(nullif(trim(p_paese), ''), 'CH'), email = nullif(trim(p_email), '')
+   where id = p_cliente_id;
+  if not found then raise exception 'Cliente inesistente'; end if;
+end;
+$$;
+
+-- crea_fattura: se manca l'indirizzo di fatturazione usa il luogo principale
+create or replace function public.fn_destinatario_cliente(p_cliente_id bigint)
+returns table (nome text, via text, npa text, localita text, paese text)
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(nullif(c.fatt_nome, ''), trim(coalesce(c.nome, '') || ' ' || coalesce(c.cognome, ''))),
+         coalesce(nullif(c.fatt_via, ''), (select g.indirizzo from public.luoghi_lavoro g where g.cliente_id = c.id order by g.ordine, g.id limit 1), c.indirizzo, ''),
+         coalesce(c.fatt_npa, ''), coalesce(c.fatt_localita, ''), c.fatt_paese
+  from public.clienti c where c.id = p_cliente_id
+$$;
+
+-- bollettini: l'indirizzo e' quello del luogo di lavoro; nome del luogo in fondo
+create or replace view public.v_bollettini with (security_invoker = true) as
+with ore as (
+  select r.lavoro_id,
+         sum(r.minuti) as minuti, sum(r.km) as km,
+         (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo_lavoro,
+         (round(sum(r.km * coalesce(c.tariffa_km, 0)) * 20) / 20)::numeric(10,2) as importo_km,
+         count(distinct r.data) filter (where r.trasferta or r.km > 0) as giornate_trasferta,
+         max(coalesce(c.tariffa_forfait, 0)) as tariffa_forfait
+  from public.registrazioni r
+  left join public.registrazioni_costi c on c.registrazione_id = r.id
+  group by r.lavoro_id
+),
+mac as (
+  select r.lavoro_id,
+         (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2) as importo_macchinari
+  from public.uso_macchinari u
+  join public.registrazioni r on r.id = u.registrazione_id
+  left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+  group by r.lavoro_id
+),
+base as (
+  select l.*, cl.nome as cliente, coalesce(g.indirizzo, cl.indirizzo) as indirizzo_lavoro, g.nome as luogo_nome, cl.telefono,
+         coalesce(l.trasferta_tipo,
+           case (select valore from public.impostazioni where chiave = 'trasferta_tipo_predefinito')
+             when 2 then 'forfait' when 0 then 'nessuna' else 'km' end) as trasferta_modalita
+  from public.lavori l
+  join public.clienti cl on cl.id = l.cliente_id
+  left join public.luoghi_lavoro g on g.id = l.luogo_id
+),
+calc as (
+  select b.*, o.minuti as o_minuti, o.km as o_km, o.giornate_trasferta as o_giornate,
+         coalesce(o.importo_lavoro, 0)::numeric(10,2) as i_lavoro,
+         coalesce(m.importo_macchinari, 0)::numeric(10,2) as i_macchinari,
+         (case b.trasferta_modalita
+            when 'km' then coalesce(o.importo_km, 0)
+            when 'forfait' then coalesce(o.giornate_trasferta, 0) * coalesce(o.tariffa_forfait, 0)
+            else 0 end)::numeric(10,2) as i_trasferta,
+         coalesce(x.discarica_chf, 0)::numeric(10,2) as i_discarica,
+         x.sconto_tipo, x.sconto_valore, x.sconto_motivo
+  from base b
+  left join ore o on o.lavoro_id = b.id
+  left join mac m on m.lavoro_id = b.id
+  left join public.lavori_costi_extra x on x.lavoro_id = b.id
+),
+tot as (
+  select c.*, (c.i_lavoro + c.i_macchinari + c.i_trasferta + c.i_discarica)::numeric(10,2) as subtot from calc c
+),
+sc as (
+  select t.*, (case t.sconto_tipo
+                 when 'percentuale' then round(t.subtot * t.sconto_valore / 100 * 20) / 20
+                 when 'importo' then least(t.sconto_valore, t.subtot)
+                 else 0 end)::numeric(10,2) as i_sconto
+  from tot t
+)
+select s.id, s.data_inizio, s.data_fine, s.stato, s.descrizione,
+       s.cliente, s.indirizzo_lavoro as indirizzo, s.telefono,
+       coalesce(s.o_minuti, 0)::int as minuti,
+       coalesce(s.o_km, 0) as km,
+       s.trasferta_modalita,
+       coalesce(s.o_giornate, 0)::int as giornate_trasferta,
+       s.i_lavoro as importo_lavoro,
+       s.i_macchinari as importo_macchinari,
+       s.i_trasferta as importo_trasferta,
+       s.discarica_quantita, s.discarica_unita,
+       s.i_discarica as importo_discarica,
+       (s.subtot - s.i_sconto)::numeric(10,2) as totale,
+       s.approvato_il, s.approvato_da,
+       s.subtot as subtotale,
+       s.sconto_tipo, s.sconto_valore, s.sconto_motivo,
+       s.i_sconto as importo_sconto,
+       s.luogo_id, s.luogo_nome
+from sc s;
+
+-- elenco clienti con riepilogo (admin e amministrazione)
+create or replace view public.v_clienti with (security_invoker = true) as
+select c.id, c.cognome, c.nome, c.telefono, c.email,
+       (select count(*) from public.luoghi_lavoro g where g.cliente_id = c.id and g.attivo) as luoghi,
+       (select string_agg(g.nome || ': ' || g.indirizzo, ' | ' order by g.ordine, g.id) from public.luoghi_lavoro g where g.cliente_id = c.id and g.attivo) as indirizzi,
+       (select count(*) from public.lavori l where l.cliente_id = c.id) as lavori,
+       (select max(l.data_inizio) from public.lavori l where l.cliente_id = c.id) as ultimo_lavoro,
+       (select count(*) from public.lavori l where l.cliente_id = c.id and l.approvato_il is not null
+          and not public.fn_lavoro_fatturato(l.id)) as bollettini_da_fatturare,
+       coalesce((select sum(f.totale) from public.fatture f where f.cliente_id = c.id and f.stato in ('emessa', 'inviata')), 0)::numeric(10,2) as fatture_aperte_chf,
+       coalesce((select sum(f.totale) from public.fatture f where f.cliente_id = c.id and f.stato <> 'annullata'), 0)::numeric(10,2) as fatturato_chf
+from public.clienti c
+where public.fn_staff();
+
+revoke execute on function public.trg_cliente_luogo_principale(), public.trg_lavori_luogo() from public, anon, authenticated;
+revoke execute on function public.aggiorna_fatturazione_cliente(bigint, text, text, text, text, text, text), public.fn_destinatario_cliente(bigint) from public, anon;
+grant execute on function public.aggiorna_fatturazione_cliente(bigint, text, text, text, text, text, text), public.fn_destinatario_cliente(bigint) to authenticated;
+
+-- 21b. La fattura prende il destinatario da fn_destinatario_cliente
+create or replace function public.fn_destinatario_cliente(p_cliente_id bigint)
+returns table (nome text, via text, npa text, localita text, paese text)
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(nullif(c.fatt_nome, ''), trim(coalesce(c.nome, '') || ' ' || coalesce(c.cognome, ''))),
+         coalesce(nullif(c.fatt_via, ''), (select g.indirizzo from public.luoghi_lavoro g where g.cliente_id = c.id order by g.ordine, g.id limit 1), c.indirizzo, ''),
+         coalesce(c.fatt_npa, ''), coalesce(c.fatt_localita, ''), c.fatt_paese
+  from public.clienti c where c.id = p_cliente_id and public.fn_staff()
+$$;
+
+do $$
+declare d text; o text := $o$          coalesce(nullif(cl.fatt_nome, ''), trim(coalesce(cl.nome, '') || ' ' || coalesce(cl.cognome, ''))),
+          coalesce(nullif(cl.fatt_via, ''), coalesce(cl.indirizzo, '')), coalesce(cl.fatt_npa, ''), coalesce(cl.fatt_localita, ''), cl.fatt_paese,$o$;
+begin
+  d := pg_get_functiondef('public.crea_fattura(text[], date, text)'::regprocedure);
+  if position(o in d) = 0 then raise exception 'blocco destinatario non trovato'; end if;
+  d := replace(d, o, $n$          (select x.nome from public.fn_destinatario_cliente(v_cliente) x), (select x.via from public.fn_destinatario_cliente(v_cliente) x),
+          (select x.npa from public.fn_destinatario_cliente(v_cliente) x), (select x.localita from public.fn_destinatario_cliente(v_cliente) x), cl.fatt_paese,$n$);
+  execute d;
+end $$;
+
+-- ---------------------------------------------------------------------
 -- 17. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:

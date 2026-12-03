@@ -263,6 +263,10 @@ dl.facts dd{margin:0}
 .pend-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .pend-list li{background:var(--surface);border-radius:8px;padding:6px 10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .pend-act{margin-left:auto;display:flex;gap:6px}
+.luoghi{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.luoghi li{border-left:3px solid var(--accent);padding-left:10px}
+fieldset.box{margin:0}
+fieldset.box legend{padding:0 4px}
 .bozza{align-self:flex-start;background:var(--warn-soft);color:var(--warn);font-weight:700;font-size:12px;letter-spacing:.06em;padding:3px 10px;border-radius:4px}
 .selbar{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 #print-area{display:none}
@@ -315,16 +319,16 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v10';
+const LS = 'gestionale-giardiniere-proto-v11';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
 const RUOLI = {admin:'Amministratore', operaio:'Operaio', amministrazione:'Amministrazione'};
 const STATI = {programmato:'Programmato', 'in corso':'In corso', completato:'Completato'};
 const NAV = {
-  admin: [['agenda','Agenda'],['resoconto','Resoconto ore'],['bollettini','Bollettini'],['fatture','Fatture'],['impostazioni','Impostazioni']],
+  admin: [['agenda','Agenda'],['clienti','Clienti'],['resoconto','Resoconto ore'],['bollettini','Bollettini'],['fatture','Fatture'],['impostazioni','Impostazioni']],
   operaio: [['giornata','La mia giornata'],['agenda','Agenda']],
-  amministrazione: [['bollettini','Bollettini'],['fatture','Fatture'],['resoconto','Resoconto ore']]
+  amministrazione: [['bollettini','Bollettini'],['fatture','Fatture'],['clienti','Clienti'],['resoconto','Resoconto ore']]
 };
 
 /* ---------- helpers ---------- */
@@ -498,10 +502,11 @@ function seed(){
 }
 
 let S;
-const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', bFiltro:'tutti', tLuogo:null, bSel:[], bFmt:'pdf', fTab:'da', drawer:null};
+const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', bFiltro:'tutti', tLuogo:null, bSel:[], bFmt:'pdf', fTab:'da', cQ:'', drawer:null};
 function load(){
   try{ const raw = localStorage.getItem(LS); if(raw){ const o = JSON.parse(raw); if(o && o.S && Array.isArray(o.S.jobs)){ S = o.S; if(o.uid) st.uid = o.uid; return; } } }catch(e){}
   S = seed();
+  seedLuoghi();
   seedFatture();
 }
 function save(){ try{ localStorage.setItem(LS, JSON.stringify({S, uid:st.uid})); }catch(e){} }
@@ -521,7 +526,7 @@ const unitaNome = u => u==='kg' ? 'kg' : 'm³';
 const luogoLabel = l => l==='Magazzino' || l==='Cantiere' || l.startsWith('Altro') ? l : 'Cantiere · ' + (S.clienti[l.split('-').slice(4).join('-')]?.nome || l);
 const jobDays = j => daysBetween(j.start, j.end);
 const onVac = (op,d) => S.vac.some(v => v.op === op && v.dal <= d && d <= v.al);
-const cliente = j => S.clienti[j.cog] || {nome:j.cog, ind:''};
+const cliente = j => { const c = S.clienti[j.cog] || {nome:j.cog, ind:''}, l = luogoDi(j); return l ? {...c, ind: l.ind, luogo: l, piuLuoghi: luoghiDi(c).length > 1} : c; };
 const findJob = id => S.jobs.find(j => j.id === id);
 // st.filter: null = tutti gli operai visibili; altrimenti elenco degli operai selezionati
 const visOp = op => role()==='operaio' ? op===st.uid : (!st.filter || st.filter.includes(op));
@@ -570,7 +575,7 @@ function render(){
   if(!NAV[r].some(n => n[0]===st.view)) st.view = NAV[r][0][0];
   document.getElementById('nav').innerHTML = NAV[r].map(([k,l]) => `<button class="tab" data-act="view" data-v="${k}" ${st.view===k?'aria-current="page"':''}>${l}</button>`).join('');
   document.getElementById('who').innerHTML = S.users.map(u => `<option value="${u.id}" ${u.id===st.uid?'selected':''}>${esc(u.nome)} · ${RUOLI[u.ruolo]}</option>`).join('');
-  const v = {agenda:viewAgenda, giornata:viewGiornata, bollettini:viewBollettini, resoconto:viewResoconto, impostazioni:viewImpostazioni, fatture:viewFatture}[st.view];
+  const v = {agenda:viewAgenda, giornata:viewGiornata, bollettini:viewBollettini, resoconto:viewResoconto, impostazioni:viewImpostazioni, fatture:viewFatture, clienti:viewClienti}[st.view];
   document.getElementById('app').innerHTML = v();
   renderDrawer();
 }
@@ -609,7 +614,7 @@ function viewAgenda(){
 
 function jobCard(j){
   const cl = cliente(j);
-  return `<article class="jcard" style="--c:${color(j.ops[0])}"><div class="jid">${esc(j.id)}</div><strong>${esc(cl.nome)}</strong><div class="muted">${esc(cl.ind)}${cl.tel?` · Tel. ${esc(cl.tel)}`:''}</div><div>${esc(j.note||'')} · ${j.dur} h stimate <span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></div>
+  return `<article class="jcard" style="--c:${color(j.ops[0])}"><div class="jid">${esc(j.id)}</div><strong>${esc(cl.nome)}</strong><div class="muted">${cl.piuLuoghi ? `${esc(cl.luogo.nome)} · ` : ''}${esc(cl.ind)}${cl.tel?` · Tel. ${esc(cl.tel)}`:''}</div><div>${esc(j.note||'')} · ${j.dur} h stimate <span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></div>
   <div class="jcard-a"><button class="btn sm primary" data-act="job" data-id="${esc(j.id)}">Apri scheda</button>${cl.ind?`<a class="btn sm ghost" href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">Mappa</a>`:''}${cl.tel?`<a class="btn sm ghost" href="tel:${esc(cl.tel.replace(/\s/g,''))}">Chiama</a>`:''}</div></article>`;
 }
 function luogoOptions(jobs, sel){
@@ -866,7 +871,7 @@ function renderDrawer(){
   if(!st.drawer){ wrap.hidden = true; dr.innerHTML = ''; document.body.style.overflow = ''; return; }
   const t = st.drawer.type;
   if(t==='job' && !findJob(st.drawer.id)){ st.drawer = null; return renderDrawer(); }
-  dr.innerHTML = t==='job' ? drawerJob(findJob(st.drawer.id)) : t==='new' ? drawerNew() : t==='boll' ? drawerBoll(findJob(st.drawer.id)) : t==='fatt' ? drawerFatt(findFatt(st.drawer.n)) : drawerText();
+  dr.innerHTML = t==='job' ? drawerJob(findJob(st.drawer.id)) : t==='new' ? drawerNew() : t==='boll' ? drawerBoll(findJob(st.drawer.id)) : t==='fatt' ? drawerFatt(findFatt(st.drawer.n)) : t==='cli' ? drawerCliente(st.drawer.cog) : drawerText();
   wrap.hidden = false; document.body.style.overflow = 'hidden';
   if(t==='new') updateNewPreview();
 }
@@ -886,7 +891,9 @@ function drawerJob(j){
   return `${head(esc(j.id), esc(cl.nome))}
   <div class="row" style="align-items:center">${admin?`<div class="field" style="flex:0 0 180px"><label for="j-stato">Stato</label><select id="j-stato" data-id="${esc(j.id)}" ${j.fatt?'disabled':''}>${Object.entries(STATI).map(([k,l])=>`<option value="${k}" ${k===j.stato?'selected':''}>${l}</option>`).join('')}</select></div>`:`<span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span>`}</div>
   <dl class="facts">
-    <dt>Luogo</dt><dd>${esc(cl.ind)||'–'}${cl.ind?` · <a href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">apri mappa</a>`:''}</dd>
+    <dt>Luogo</dt><dd>${admin && cl.piuLuoghi && !j.fatt ? `<select id="j-luogo" data-id="${esc(j.id)}" aria-label="Luogo di lavoro" style="margin-bottom:4px">${luoghiDi(S.clienti[j.cog]).map(l => `<option value="${esc(l.id)}" ${l.id===cl.luogo.id?'selected':''}>${esc(l.nome)}</option>`).join('')}</select><br>` : (cl.piuLuoghi ? `<b>${esc(cl.luogo.nome)}</b> · ` : '')}${esc(cl.ind)||'–'}${cl.ind?` · <a href="${mapsUrl(cl.ind)}" target="_blank" rel="noopener">apri mappa</a>`:''}</dd>
+    ${cl.luogo?.note ? `<dt>Accesso</dt><dd>${esc(cl.luogo.note)}</dd>` : ''}
+    ${cl.luogo?.contatto ? `<dt>Contatto</dt><dd>${esc(cl.luogo.contatto)}</dd>` : ''}
     <dt>Telefono</dt><dd>${cl.tel?`<a href="tel:${esc(cl.tel.replace(/\s/g,''))}">${esc(cl.tel)}</a>`:'–'}</dd>
     <dt>Date</dt><dd>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)} (${days.length} giorni)`:fmtD(j.start)}</dd>
     <dt>Durata stimata</dt><dd>${j.dur} h</dd>
@@ -933,12 +940,19 @@ function drawerNew(){
   <form id="newform" class="box" data-prev-start="${TODAY}">
     <div class="field"><span class="lbl">ID generato</span><div class="idprev" id="nf-id">–</div></div>
     <div class="row">
-      <div class="field"><label for="nf-cog">Cognome cliente</label><input id="nf-cog" type="text" list="nf-clienti" required autocomplete="off" placeholder="Es. Rossi"><datalist id="nf-clienti">${Object.keys(S.clienti).map(k=>`<option value="${esc(k)}">`).join('')}</datalist></div>
-      <div class="field"><label for="nf-nome">Nome / ragione sociale</label><input id="nf-nome" type="text" placeholder="Es. Fam. Rossi"></div>
+      <div class="field" style="flex:2 1 220px"><label for="nf-cli">Cliente</label><select id="nf-cli" required><option value="">Scegli il cliente…</option>${Object.entries(S.clienti).sort((a,b)=>a[1].nome.localeCompare(b[1].nome)).map(([k,c])=>`<option value="${esc(k)}">${esc(c.nome)} (${esc(k)})</option>`).join('')}<option value="__nuovo">+ Nuovo cliente…</option></select></div>
+      <div class="field" style="flex:2 1 220px" id="nf-luogo-f" hidden><label for="nf-luogo">Luogo di lavoro</label><select id="nf-luogo"></select></div>
     </div>
-    <div class="row">
-      <div class="field" style="flex:2 1 220px"><label for="nf-ind">Indirizzo</label><input id="nf-ind" type="text" placeholder="Via, numero, località"></div>
-      <div class="field" style="flex:1 1 150px"><label for="nf-tel">Telefono</label><input id="nf-tel" type="tel" inputmode="tel" placeholder="Es. 079 123 45 67"></div>
+    <div class="box" id="nf-nuovo" hidden style="gap:8px">
+      <div class="row">
+        <div class="field"><label for="nf-cog">Cognome</label><input id="nf-cog" type="text" autocomplete="off" placeholder="Es. Rossi"></div>
+        <div class="field"><label for="nf-nome">Nome / ragione sociale</label><input id="nf-nome" type="text" placeholder="Es. Fam. Rossi"></div>
+      </div>
+      <div class="field"><label for="nf-tel">Telefono</label><input id="nf-tel" type="tel" inputmode="tel" placeholder="Es. 079 123 45 67"></div>
+    </div>
+    <div class="row" id="nf-lnuovo" hidden>
+      <div class="field" style="flex:1 1 140px"><label for="nf-lnome">Nome del luogo</label><input id="nf-lnome" type="text" placeholder="Es. Casa di vacanza"></div>
+      <div class="field" style="flex:2 1 220px"><label for="nf-ind">Indirizzo del luogo</label><input id="nf-ind" type="text" placeholder="Via, numero, località"></div>
     </div>
     <div class="row">
       <div class="field"><label for="nf-start">Data inizio</label><input id="nf-start" type="date" required value="${TODAY}"></div>
@@ -962,10 +976,17 @@ function nextId(start, cog){
 }
 function updateNewPreview(){
   const f = document.getElementById('newform'); if(!f) return;
-  const cog = cleanCog(f.querySelector('#nf-cog').value), start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
+  const cli = f.querySelector('#nf-cli').value, nuovo = cli==='__nuovo';
+  const cog = nuovo ? cleanCog(f.querySelector('#nf-cog').value) : cli, start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
   f.querySelector('#nf-id').textContent = start && cog ? nextId(start,cog) : (start ? nextId(start,'Cognome') : '–');
-  const known = S.clienti[cog];
-  if(known){ const n = f.querySelector('#nf-nome'), i = f.querySelector('#nf-ind'), t = f.querySelector('#nf-tel'); if(!n.value) n.value = known.nome; if(!i.value) i.value = known.ind; if(!t.value) t.value = known.tel || ''; }
+  f.querySelector('#nf-nuovo').hidden = !nuovo;
+  const lf = f.querySelector('#nf-luogo-f'), ls = f.querySelector('#nf-luogo');
+  if(f.dataset.cli !== cli){
+    f.dataset.cli = cli;
+    ls.innerHTML = cli && !nuovo ? luoghiDi(S.clienti[cli]).map(l => `<option value="${esc(l.id)}">${esc(l.nome)} · ${esc(l.ind)}</option>`).join('') + '<option value="__nuovo">+ Nuovo luogo…</option>' : '';
+  }
+  lf.hidden = !cli || nuovo;
+  f.querySelector('#nf-lnuovo').hidden = !(nuovo || ls.value==='__nuovo');
   const ops = [...f.querySelectorAll('input[name=ops]:checked')].map(x => x.value);
   const msgs = [];
   if(start && end && end < start) msgs.push('La data di fine è prima della data di inizio.');
@@ -1274,7 +1295,7 @@ function fatturaHtml(f){
     ${f.stato==='annullata' ? '<div class="bozza">ANNULLATA</div>' : ''}
     <div class="fatt-top">
       <div class="paper-firm">${LOGO ? `<img class="paper-logo" src="${LOGO.url}" alt="">` : ''}<div><div class="firm">${esc(DITTA.nome)}</div><div class="muted" style="font-size:12px">${esc(DITTA.riga2)}<br>${esc(DITTA.indirizzo)}<br>${esc(DITTA.contatti)}</div></div></div>
-      <div class="fatt-dest" title="Nel PDF: ${F.indX} mm da sinistra, ${F.indY} mm dall'alto (finestra della busta)"><div class="fatt-mitt">${esc(MITTENTE_RIGA)}</div>${indirizzoPostale(cl).map(esc).join('<br>')}</div>
+      <div class="fatt-dest" title="Nel PDF: ${F.indX} mm da sinistra, ${F.indY} mm dall'alto (finestra della busta)"><div class="fatt-mitt">${esc(MITTENTE_RIGA)}</div>${(f.dest || indirizzoFatt(cl)).map(esc).join('<br>')}</div>
     </div>
     <div class="fatt-meta"><div><span class="muted">Fattura n.</span> <b>${esc(f.num)}</b></div><div><span class="muted">Data</span> ${fmtD(f.data)}</div><div><span class="muted">Scadenza</span> ${fmtD(f.scad)}</div><div><span class="muted">N. IVA</span> ${esc(F.ivaNum)}</div></div>
     <h3 style="font-size:17px">Fattura ${esc(f.num)}</h3>
@@ -1306,7 +1327,7 @@ async function pdfFattura(f){
   doc.setFontSize(7); doc.setTextColor(110); doc.text(pdfTxt(MITTENTE_RIGA), X, Y - 5);
   doc.setDrawColor(170); doc.setLineWidth(0.15); doc.line(X, Y - 3.8, X + 80, Y - 3.8);
   doc.setFontSize(10.5); doc.setTextColor(20);
-  indirizzoPostale(cl).forEach((t, i) => doc.text(pdfTxt(t), X, Y + 1 + i * 5));
+  (f.dest || indirizzoFatt(cl)).forEach((t, i) => doc.text(pdfTxt(t), X, Y + 1 + i * 5));
   // dati della fattura a sinistra, alla stessa altezza
   doc.setFontSize(9);
   [['Fattura n.', f.num], ['Data', fmtD(f.data)], ['Scadenza', fmtD(f.scad)], ['N. IVA', F.ivaNum]].forEach(([k, v], i) => {
@@ -1366,7 +1387,7 @@ async function esportaFattura(num){
 function creaFattura(cog, ids){
   const F = S.fatt, num = `${F.prefisso}${String(F.prossimo).padStart(4, '0')}`;
   F.prossimo++;
-  const f = {num, cog, data: TODAY, scad: addDays(TODAY, F.giorni), iva: F.iva, bolls: ids, stato:'emessa', rif:''};
+  const f = {num, cog, data: TODAY, scad: addDays(TODAY, F.giorni), iva: F.iva, bolls: ids, stato:'emessa', rif:'', dest: indirizzoFatt(S.clienti[cog])};
   S.fatture.push(f);
   ids.forEach(id => { const j = findJob(id); if(j) j.fatt = num; });
   return f;
@@ -1465,6 +1486,146 @@ function pendentiBox(){
 }
 
 
+/* ---------- anagrafica clienti e luoghi di lavoro ---------- */
+// Un cliente (chi paga) puo' avere piu' luoghi di lavoro (dove si lavora).
+const luoghiDi = c => (c && c.luoghi && c.luoghi.length) ? c.luoghi : [{id:'1', nome:'Principale', ind:(c && c.ind) || ''}];
+const luogoDi = j => { const c = S.clienti[j.cog]; if(!c) return null; const ls = luoghiDi(c); return ls.find(l => l.id===j.luogo) || ls[0]; };
+function seedLuoghi(){
+  for(const c of Object.values(S.clienti)) c.luoghi = [{id:'1', nome:'Principale', ind:c.ind}];
+  const C = S.clienti;
+  if(C.Colombo){
+    C.Colombo.fatt = {nome:'Amministrazione Stabili Esempio SA', via:'Via Esempio 1', npa:'6500', loc:'Bellinzona'};
+    C.Colombo.email = 'amministrazione@esempio.ch';
+    C.Colombo.luoghi = [
+      {id:'1', nome:'Stabile A', ind:'Piazza 2, Roveredo', note:'Chiave del locale attrezzi dal custode', contatto:'Custode, Sig. Esempio · 079 000 00 01'},
+      {id:'2', nome:'Stabile B', ind:'Via Cervia 10, Roveredo', note:'Rifiuti verdi nel cassone dietro il garage'}];
+  }
+  if(C.Marino){
+    C.Marino.luoghi = [
+      {id:'1', nome:'Albergo', ind:'Via San Bernardino 15, Mesocco', note:'Accesso dal retro, furgone vicino alla cucina'},
+      {id:'2', nome:'Casa del titolare', ind:'Via Cantonale 55, Mesocco'}];
+  }
+  if(C.Tognola) C.Tognola.luoghi[0].contatto = 'Servizio tecnico · 091 000 00 02';
+  if(C.Fontana) C.Fontana.luoghi[0].note = 'Cane in giardino: suonare prima di entrare';
+  if(C.Moretti) C.Moretti.luoghi[0].note = 'Strada sterrata: con la neve niente furgone grande';
+  let k = 0;
+  for(const j of S.jobs){ const c = S.clienti[j.cog]; j.luogo = c && c.luoghi.length > 1 ? c.luoghi[(k++) % c.luoghi.length].id : '1'; }
+}
+
+// righe dell'indirizzo postale per la busta: indirizzo di fatturazione se c'e', altrimenti il primo luogo
+function indirizzoFatt(c){
+  if(c && c.fatt && (c.fatt.via || c.fatt.loc)) return [c.fatt.nome || c.nome, c.fatt.via, [c.fatt.npa, c.fatt.loc].filter(Boolean).join(' ')].filter(Boolean);
+  return indirizzoPostale({nome: c ? c.nome : '', ind: c ? luoghiDi(c)[0].ind : ''});
+}
+
+function statCliente(cog){
+  const js = S.jobs.filter(j => j.cog===cog), ff = S.fatture.filter(f => f.cog===cog && f.stato!=='annullata');
+  return {
+    lavori: js.length,
+    daFatt: js.filter(j => j.appr && !j.fatt && j.regs.length).length,
+    fatturato: ff.reduce((a,f) => a + righeFattura(f).totale, 0),
+    aperto: ff.filter(f => f.stato!=='pagata').reduce((a,f) => a + righeFattura(f).totale, 0),
+    ultimo: js.map(j => j.start).sort().pop()
+  };
+}
+
+function viewClienti(){
+  const admin = role()==='admin';
+  const lista = Object.entries(S.clienti).sort((a,b) => a[1].nome.localeCompare(b[1].nome));
+  return `<section class="toolbar"><div><h1>Clienti</h1><p class="muted" style="margin:2px 0 0">Anagrafica, luoghi di lavoro, indirizzo di fatturazione e storico di ogni cliente.</p></div>${admin ? '<button class="btn primary" data-act="cnuovo">+ Nuovo cliente</button>' : ''}</section>
+  <section class="filters"><div class="field" style="flex:1 1 260px;max-width:420px"><label for="c-q">Cerca</label><input id="c-q" type="text" placeholder="Nome, località, telefono…" value="${esc(st.cQ || '')}" autocomplete="off"></div></section>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Cliente</th><th>Luoghi di lavoro</th><th>Telefono</th><th class="n">Lavori</th><th>Ultimo lavoro</th><th class="n">Da fatturare</th><th class="n">Fatture aperte CHF</th><th></th></tr></thead>
+    <tbody id="c-rows">${lista.map(([cog, c]) => { const s = statCliente(cog), ls = luoghiDi(c);
+      const testo = [c.nome, cog, c.tel, c.email, ...ls.map(l => l.nome + ' ' + l.ind)].join(' ').toLowerCase();
+      return `<tr data-q="${esc(testo)}"${st.cQ && !testo.includes(st.cQ.trim().toLowerCase()) ? ' hidden' : ''}><td><b>${esc(c.nome)}</b><br><span class="muted mono" style="font-size:12px">${esc(cog)}</span></td><td>${ls.map(l => `${ls.length>1?`<b>${esc(l.nome)}</b> · `:''}${esc(l.ind)}`).join('<br>')}</td><td>${esc(c.tel || '–')}</td><td class="n">${s.lavori}</td><td>${s.ultimo ? fmtD(s.ultimo) : '–'}</td><td class="n">${s.daFatt ? `<span class="pill warn">${s.daFatt}</span>` : '0'}</td><td class="n">${chf(s.aperto)}</td><td class="n"><button class="btn sm" data-act="cli" data-cog="${esc(cog)}">Apri</button></td></tr>`; }).join('')}</tbody>
+  </table></div>
+  <p class="hint" id="c-none" hidden>Nessun cliente corrisponde alla ricerca.</p>`;
+}
+
+function drawerCliente(cog){
+  const admin = role()==='admin', nuovo = !cog, c = nuovo ? {nome:'', tel:'', luoghi:[]} : S.clienti[cog];
+  if(!c) return drawerText();
+  const ls = nuovo ? [] : luoghiDi(c), F = c.fatt || {};
+  if(st.drawer.edit){
+    const luogoForm = (l, i) => `<fieldset class="box" style="gap:8px" data-luogo="${esc(l.id)}"><legend class="lbl">${l.id==='new' ? 'Nuovo luogo di lavoro (facoltativo)' : 'Luogo di lavoro'}</legend>
+      <div class="row"><div class="field" style="flex:1 1 140px"><label for="cl-ln-${i}">Nome del luogo</label><input id="cl-ln-${i}" class="l-nome" type="text" value="${esc(l.nome || '')}" placeholder="Es. Casa di vacanza"></div><div class="field" style="flex:2 1 220px"><label for="cl-li-${i}">Indirizzo (via, numero, località)</label><input id="cl-li-${i}" class="l-ind" type="text" value="${esc(l.ind || '')}"></div></div>
+      <div class="row"><div class="field" style="flex:2 1 220px"><label for="cl-lno-${i}">Note di accesso</label><input id="cl-lno-${i}" class="l-note" type="text" value="${esc(l.note || '')}" placeholder="Es. chiave dal custode, cane in giardino"></div><div class="field" style="flex:1 1 160px"><label for="cl-lc-${i}">Contatto sul posto</label><input id="cl-lc-${i}" class="l-cont" type="text" value="${esc(l.contatto || '')}"></div></div></fieldset>`;
+    return `${head(nuovo ? 'Nuovo cliente' : esc(cog), nuovo ? 'Crea cliente' : esc(c.nome))}
+    <form id="cliform" class="box" data-cog="${esc(cog || '')}">
+      ${admin ? `<div class="row">
+        ${nuovo ? '<div class="field" style="flex:1 1 140px"><label for="cl-cog">Cognome (per il codice dei lavori)</label><input id="cl-cog" type="text" required placeholder="Es. Rossi"></div>' : ''}
+        <div class="field" style="flex:2 1 200px"><label for="cl-nome">Nome / ragione sociale</label><input id="cl-nome" type="text" required value="${esc(c.nome)}" placeholder="Es. Fam. Rossi"></div></div>
+        <div class="row"><div class="field" style="flex:1 1 150px"><label for="cl-tel">Telefono</label><input id="cl-tel" type="tel" value="${esc(c.tel || '')}"></div><div class="field" style="flex:2 1 200px"><label for="cl-email">E-mail</label><input id="cl-email" type="email" value="${esc(c.email || '')}"></div></div>
+        <div class="field"><label for="cl-note">Note fisse sul cliente</label><input id="cl-note" type="text" value="${esc(c.note || '')}" placeholder="Es. preferisce essere chiamato prima"></div>`
+      : `<div class="field"><label for="cl-email">E-mail (per le fatture)</label><input id="cl-email" type="email" value="${esc(c.email || '')}"></div>`}
+      <fieldset class="box" style="gap:8px"><legend class="lbl">Indirizzo di fatturazione (se diverso dal luogo di lavoro)</legend>
+        <div class="field"><label for="cl-fn">Destinatario</label><input id="cl-fn" type="text" value="${esc(F.nome || '')}" placeholder="Vuoto = nome del cliente"></div>
+        <div class="row"><div class="field" style="flex:2 1 200px"><label for="cl-fv">Via e numero</label><input id="cl-fv" type="text" value="${esc(F.via || '')}"></div><div class="field" style="flex:0 0 90px"><label for="cl-fp">NPA</label><input id="cl-fp" type="text" inputmode="numeric" value="${esc(F.npa || '')}"></div><div class="field" style="flex:1 1 140px"><label for="cl-fl">Località</label><input id="cl-fl" type="text" value="${esc(F.loc || '')}"></div></div>
+      </fieldset>
+      ${admin ? ls.map(luogoForm).join('') + luogoForm({id:'new'}, 'n') : ''}
+      <p class="err" id="cl-err" hidden></p>
+      <div class="row"><button class="btn primary" type="submit">Salva</button>${nuovo ? '' : '<button class="btn" type="button" data-act="cedno">Annulla</button>'}</div>
+    </form>`;
+  }
+  const s = statCliente(cog), js = S.jobs.filter(j => j.cog===cog).sort((a,b) => a.start < b.start ? 1 : -1), ff = S.fatture.filter(f => f.cog===cog).sort((a,b) => a.num < b.num ? 1 : -1);
+  return `${head(esc(cog), esc(c.nome))}
+  ${admin || role()==='amministrazione' ? `<div><button class="btn" data-act="ced">Modifica</button></div>` : ''}
+  <dl class="facts">
+    <dt>Telefono</dt><dd>${c.tel ? `<a href="tel:${esc(c.tel.replace(/\s/g,''))}">${esc(c.tel)}</a>` : '–'}</dd>
+    <dt>E-mail</dt><dd>${esc(c.email || '–')}</dd>
+    <dt>Fatturazione</dt><dd>${indirizzoFatt(c).map(esc).join('<br>')}${c.fatt ? '' : ' <span class="muted" style="font-size:12px">(come il luogo principale)</span>'}</dd>
+    ${c.note ? `<dt>Note</dt><dd>${esc(c.note)}</dd>` : ''}
+  </dl>
+  <section class="box"><h3>Luoghi di lavoro (${ls.length})</h3>
+    <ul class="luoghi">${ls.map(l => `<li><b>${esc(l.nome)}</b> · ${esc(l.ind || '–')}${l.ind ? ` · <a href="${mapsUrl(l.ind)}" target="_blank" rel="noopener">mappa</a>` : ''}${l.note ? `<div class="muted" style="font-size:13px">Accesso: ${esc(l.note)}</div>` : ''}${l.contatto ? `<div class="muted" style="font-size:13px">Contatto: ${esc(l.contatto)}</div>` : ''}<div class="muted" style="font-size:12px">${S.jobs.filter(j => j.cog===cog && luogoDi(j)?.id===l.id).length} lavori</div></li>`).join('')}</ul>
+  </section>
+  <div class="stats">
+    <div class="stat"><b>${s.lavori}</b><span>lavori</span></div>
+    <div class="stat${s.daFatt ? ' warn' : ''}"><b>${s.daFatt}</b><span>bollettini da fatturare</span></div>
+    <div class="stat"><b>${chf(s.fatturato)}</b><span>fatturato CHF, IVA incl.</span></div>
+    <div class="stat"><b>${chf(s.aperto)}</b><span>fatture aperte CHF</span></div>
+  </div>
+  <section class="box"><h3>Lavori</h3><div class="tbl-wrap"><table><thead><tr><th>Lavoro</th><th>Luogo</th><th>Stato</th><th class="n">Totale CHF</th><th></th></tr></thead><tbody>
+    ${js.slice(0, 15).map(j => `<tr><td><span class="mono">${esc(j.id)}</span><br><span class="muted" style="font-size:13px">${esc(j.note)}</span></td><td>${esc(luogoDi(j)?.nome || '')}</td><td>${j.fatt ? `<span class="pill completato">Fatturato ${esc(j.fatt)}</span>` : `<span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span>`}</td><td class="n">${j.regs.length ? chf(jobCost(j).tot) : '–'}</td><td class="n">${admin || j.regs.length ? `<button class="btn sm" data-act="${admin ? 'job' : 'boll'}" data-id="${esc(j.id)}">Apri</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nessun lavoro.</td></tr>'}
+  </tbody></table></div>${js.length > 15 ? `<p class="hint" style="margin:0">Ultimi 15 di ${js.length} lavori.</p>` : ''}</section>
+  <section class="box"><h3>Fatture</h3><div class="tbl-wrap"><table><thead><tr><th>Numero</th><th>Data</th><th>Stato</th><th class="n">Totale CHF</th><th></th></tr></thead><tbody>
+    ${ff.map(f => `<tr><td><span class="mono">${esc(f.num)}</span></td><td>${fmtD(f.data)}</td><td><span class="pill ${fattCls(f.stato)}">${STATI_FATT[f.stato]}</span></td><td class="n">${chf(righeFattura(f).totale)}</td><td class="n"><button class="btn sm" data-act="fatt" data-n="${esc(f.num)}">Apri</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nessuna fattura.</td></tr>'}
+  </tbody></table></div></section>`;
+}
+
+function salvaCliente(f){
+  const admin = role()==='admin', err = f.querySelector('#cl-err'), val = id => (f.querySelector('#' + id)?.value || '').trim();
+  let cog = f.dataset.cog;
+  if(!cog){
+    cog = cleanCog(val('cl-cog'));
+    if(!cog){ err.textContent = 'Inserisci il cognome.'; err.hidden = false; return null; }
+    if(S.clienti[cog]){ err.textContent = `Esiste già un cliente "${cog}".`; err.hidden = false; return null; }
+    S.clienti[cog] = {nome: cog, luoghi: []};
+  }
+  const c = S.clienti[cog];
+  if(admin){
+    const nome = val('cl-nome'); if(!nome){ err.textContent = 'Inserisci il nome.'; err.hidden = false; return null; }
+    c.nome = nome; c.tel = val('cl-tel'); c.note = val('cl-note') || undefined;
+  }
+  c.email = val('cl-email') || undefined;
+  const F = {nome: val('cl-fn'), via: val('cl-fv'), npa: val('cl-fp'), loc: val('cl-fl')};
+  c.fatt = F.via || F.loc ? F : undefined;
+  if(admin){
+    const luoghi = [];
+    for(const fs of f.querySelectorAll('[data-luogo]')){
+      const l = {id: fs.dataset.luogo, nome: fs.querySelector('.l-nome').value.trim(), ind: fs.querySelector('.l-ind').value.trim(), note: fs.querySelector('.l-note').value.trim() || undefined, contatto: fs.querySelector('.l-cont').value.trim() || undefined};
+      if(l.id==='new'){ if(!l.ind) continue; l.id = String(Math.max(0, ...luoghi.map(x => +x.id || 0)) + 1); }
+      if(!l.nome) l.nome = luoghi.length ? `Luogo ${l.id}` : 'Principale';
+      luoghi.push(l);
+    }
+    if(!luoghi.length){ err.textContent = 'Serve almeno un luogo di lavoro con l\'indirizzo.'; err.hidden = false; return null; }
+    c.luoghi = luoghi; c.ind = luoghi[0].ind;
+  }
+  return cog;
+}
+
+
 function drawerText(){
   const t = st.drawer;
   return `${head('', esc(t.title))}<p class="muted" style="margin:0">La copia automatica non è riuscita: seleziona il testo e copialo.</p><textarea id="copytext" style="min-height:300px;font-family:var(--font-mono);font-size:12.5px" readonly>${esc(t.text)}</textarea>`;
@@ -1505,6 +1666,10 @@ document.addEventListener('click', e => {
       render(); break; }
     case 'filterall': st.filter = null; render(); break;
     case 'job': st.drawer = {type:'job', id:a.dataset.id}; renderDrawer(); break;
+    case 'cli': st.drawer = {type:'cli', cog:a.dataset.cog}; renderDrawer(); break;
+    case 'cnuovo': st.drawer = {type:'cli', cog:null, edit:true}; renderDrawer(); break;
+    case 'ced': st.drawer.edit = true; renderDrawer(); break;
+    case 'cedno': st.drawer.edit = false; renderDrawer(); break;
     case 'new': st.drawer = {type:'new'}; renderDrawer(); setTimeout(() => document.getElementById('nf-cog')?.focus(), 30); break;
     case 'boll': st.drawer = {type:'boll', id:a.dataset.id}; renderDrawer(); break;
     case 'close': st.drawer = null; renderDrawer(); break;
@@ -1588,6 +1753,7 @@ document.addEventListener('change', e => {
   if(t.id==='b-formato'){ st.bFmt = t.value; return; }
   if(t.id==='who'){ st.uid = t.value; st.view = null; st.drawer = null; st.filter = null; save(); render(); window.scrollTo(0,0); return; }
   if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; if(j.stato!=='completato') delete j.appr; save(); render(); toast('Stato aggiornato'); return; }
+  if(t.id==='j-luogo'){ const j = findJob(t.dataset.id); if(!j || j.fatt || role()!=='admin') return; j.luogo = t.value; save(); render(); toast('Luogo aggiornato'); return; }
   if(t.id==='r-op'){ st.rOp = t.value; render(); return; }
   if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
   if(t.id==='rf-tr'){ const kr = document.getElementById('rf-km-row'); if(kr){ kr.hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); } return; }
@@ -1620,12 +1786,19 @@ function syncDataFine(t){
   end.min = t.value;
   f.dataset.prevStart = t.value;
 }
-document.addEventListener('input', e => { if(e.target.closest('#newform')){ syncDataFine(e.target); updateNewPreview(); } });
+document.addEventListener('input', e => {
+  if(e.target.id==='c-q'){ st.cQ = e.target.value; const q = st.cQ.trim().toLowerCase(); let n = 0; document.querySelectorAll('#c-rows tr').forEach(tr => { const ok = !q || tr.dataset.q.includes(q); tr.hidden = !ok; if(ok) n++; }); const none = document.getElementById('c-none'); if(none) none.hidden = n > 0; return; }
+  if(e.target.closest('#newform')){ syncDataFine(e.target); updateNewPreview(); } });
 document.addEventListener('keydown', e => { if(e.key==='Escape' && st.drawer){ st.drawer = null; renderDrawer(); } });
 
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target;
+  if(f.id==='cliform'){
+    if(role()==='operaio') return;
+    const cog = salvaCliente(f); if(!cog) return;
+    st.drawer = {type:'cli', cog}; save(); render(); toast('Cliente salvato'); return;
+  }
   if(['finvio','frif','fpag'].includes(f.id)){
     const ft = findFatt(st.drawer?.n); if(!ft) return;
     if(f.id==='finvio'){ ft.stato = 'inviata'; ft.invio = {il: f.querySelector('#fi-data').value, modo: f.querySelector('#fi-modo').value}; toast('Invio confermato'); }
@@ -1654,18 +1827,24 @@ document.addEventListener('submit', e => {
   }
   if(f.id==='newform'){
     const err = f.querySelector('#nf-err');
-    const cog = cleanCog(f.querySelector('#nf-cog').value), start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
+    const cli = f.querySelector('#nf-cli').value;
+    const cog = cli==='__nuovo' ? cleanCog(f.querySelector('#nf-cog').value) : cli, start = f.querySelector('#nf-start').value, end = f.querySelector('#nf-end').value;
     const ops = [...f.querySelectorAll('input[name=ops]:checked')].map(x => x.value);
     const problems = [];
-    if(!cog) problems.push('il cognome del cliente');
+    if(!cog) problems.push('il cliente');
+    const nuovoLuogo = cli==='__nuovo' || f.querySelector('#nf-luogo').value==='__nuovo';
+    if(nuovoLuogo && !f.querySelector('#nf-ind').value.trim()) problems.push("l'indirizzo del luogo");
     if(!start || !end || end < start) problems.push('date valide');
     if(!ops.length) problems.push('almeno un operaio');
     if(problems.length){ err.textContent = 'Manca: ' + problems.join(', ') + '.'; err.hidden = false; return; }
-    const nome = f.querySelector('#nf-nome').value.trim(), ind = f.querySelector('#nf-ind').value.trim(), tel = f.querySelector('#nf-tel').value.trim();
-    if(!S.clienti[cog]) S.clienti[cog] = {nome: nome || cog, ind, tel};
-    else { if(nome) S.clienti[cog].nome = nome; if(ind) S.clienti[cog].ind = ind; if(tel) S.clienti[cog].tel = tel; }
+    const nome = f.querySelector('#nf-nome').value.trim(), ind = f.querySelector('#nf-ind').value.trim(), tel = f.querySelector('#nf-tel').value.trim(), lnome = f.querySelector('#nf-lnome').value.trim();
+    if(cli==='__nuovo' && S.clienti[cog]){ err.textContent = `Esiste già un cliente "${cog}": sceglilo dalla lista.`; err.hidden = false; return; }
+    if(cli==='__nuovo') S.clienti[cog] = {nome: nome || cog, ind, tel, luoghi:[{id:'1', nome: lnome || 'Principale', ind}]};
+    const c = S.clienti[cog];
+    let luogo = cli==='__nuovo' ? '1' : f.querySelector('#nf-luogo').value;
+    if(luogo==='__nuovo'){ c.luoghi = luoghiDi(c).slice(); luogo = String(Math.max(...c.luoghi.map(l => +l.id || 0)) + 1); c.luoghi.push({id: luogo, nome: lnome || `Luogo ${luogo}`, ind}); }
     const id = nextId(start, cog);
-    S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), trasf: f.querySelector('#nf-trasf').value || undefined, regs:[]});
+    S.jobs.push({id, start, end, cog, luogo, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), trasf: f.querySelector('#nf-trasf').value || undefined, regs:[]});
     const [y,mm] = start.split('-').map(Number); st.y = y; st.m = mm-1;
     st.drawer = {type:'job', id}; save(); render(); toast(`Creato ${id}`);
     return;

@@ -59,3 +59,7 @@ Colori, caratteri (Quicksand, Mulish) e logo ripresi da elgiardinee.ch. Il logo 
 - **Sconto**: l'amministratore puo' mettere sul bollettino uno sconto in percentuale o un importo una tantum, calcolato sul totale finale (`lavori_costi_extra.sconto_*`). Compare sul bollettino e nella fattura.
 - **In attesa di approvazione**: nella pagina Bollettini un riquadro elenca i bollettini non approvati fuori dal periodo selezionato (prima o dopo). L'amministrazione li puo' vedere in sola lettura, ma non scaricarli ne' fatturarli.
 - La QR-fattura vera (codice QR) si aggiunge quando c'e' l'IBAN o QR-IBAN reale.
+
+## Clienti e luoghi di lavoro
+
+Un cliente (chi paga) puo' avere piu' luoghi di lavoro (dove si lavora): tabella `luoghi_lavoro`, campo `lavori.luogo_id`. Il bollettino mostra l'indirizzo del luogo, la fattura l'indirizzo di fatturazione (o, se manca, il luogo principale). Pagina **Clienti** per amministratore (tutto) e amministrazione (lettura, piu' fatturazione ed e-mail tramite `aggiorna_fatturazione_cliente`); gli operai vedono solo i luoghi dei loro lavori. Vista `v_clienti` con lavori, bollettini da fatturare e fatture aperte.
