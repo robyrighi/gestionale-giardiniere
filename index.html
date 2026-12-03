@@ -275,7 +275,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v7';
+const LS = 'gestionale-giardiniere-proto-v8';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -393,12 +393,17 @@ function seed(){
           if(i===0) for(const [k,v] of Object.entries(tipo.mac)) mac[k] = q15(v * (0.7 + rnd()*0.6));
           let min = q15(tipo.h*60 + (rnd()-0.5)*90);
           if(i>0 && rnd() < 0.3) min = Math.max(60, min - q15(60 + rnd()*90));   // arrivato dopo o passato su un altro cantiere
-          regs.push({data:dd, op:o, q:QOP[o], min, mac, km: i===0 ? Math.round(8 + rnd()*37) : 0});
+          regs.push({data:dd, op:o, q:QOP[o], min, mac, km: i===0 ? Math.round(8 + rnd()*37) : 0, tr: i===0});
         });
       }
       jobs.push({id:`${g}-${m}-${y}-${pad(nn)}-${cog}`, start:d, end, cog, ops:team, stato, dur:tipo.h*team.length*days.length, note:(sabato?'Sabato: ':'') + tipo.n, regs});
       creati++;
     }
+  }
+  // Trasferta diversa dalla predefinita su alcuni lavori; tassa discarica su parte delle potature e raccolte
+  for(const j of jobs){
+    const x = rnd(); if(x < 0.15) j.trasf = 'forfait'; else if(x < 0.22) j.trasf = 'nessuna';
+    if(/foglie|Potatura|Abbattimento|legna/.test(j.note) && rnd() < 0.5){ const qta = Math.round((0.5 + rnd()*2.5)*10)/10; j.disc = {qta, unita:'m3', chf: j.stato==='completato' ? Math.round(qta*45*20)/20 : 0}; }
   }
   // Bollettini gia' controllati dall'amministratore: i lavori chiusi prima del 25.11; gli altri sono da controllare
   for(const j of jobs) if(j.stato==='completato' && j.end < '2026-11-25') j.appr = addDays(j.end, 1 + Math.floor(rnd()*3));
@@ -444,7 +449,7 @@ function seed(){
       {id:'moto', nome:'Motosega', costo:12},
       {id:'esca', nome:'Mini escavatore', costo:45}
     ],
-    km:0.80,
+    trasf:{tipo:'km', km:0.80, forfait:30},   // modalita' predefinita della trasferta e tariffe (esempio)
     clienti,
     jobs,
     vac,
@@ -468,6 +473,10 @@ const color = id => user(id)?.colore || '#888';
 const operai = () => S.users.filter(u => u.ruolo === 'operaio');
 const qualNome = qid => S.qual.find(q => q.id===qid)?.nome || 'Giardiniere';
 const isCapo = id => user(id)?.ruolo==='operaio' && user(id)?.q==='capo';
+const TRASF_LABEL = {km:'Al km', forfait:'Forfait per giornata', nessuna:'Nessuna'};
+const trasfTipo = j => j.trasf || S.trasf.tipo;
+const lavoroAperto = j => j.stato!=='completato' && !j.appr;   // completato o approvato: solo l'amministratore modifica
+const unitaNome = u => u==='kg' ? 'kg' : 'm³';
 const luogoLabel = l => l==='Magazzino' || l==='Cantiere' || l.startsWith('Altro') ? l : 'Cantiere · ' + (S.clienti[l.split('-').slice(4).join('-')]?.nome || l);
 const jobDays = j => daysBetween(j.start, j.end);
 const onVac = (op,d) => S.vac.some(v => v.op === op && v.dal <= d && d <= v.al);
@@ -488,10 +497,13 @@ function jobCost(j){
   }
   let macTot = 0;
   const macL = Object.entries(mac).map(([k,v]) => { const m = S.mac.find(x=>x.id===k) || {nome:k,costo:0}; const imp = r05(v/60*m.costo); macTot += imp; return {nome:m.nome, min:v, costo:m.costo, imp}; });
-  lav = r05(lav); const tras = r05(km*S.km);
+  lav = r05(lav);
+  const tTipo = trasfTipo(j), giorniTr = new Set(j.regs.filter(r => r.tr || r.km>0).map(r => r.data)).size;
+  const tras = tTipo==='km' ? r05(km*S.trasf.km) : tTipo==='forfait' ? r05(giorniTr*S.trasf.forfait) : 0;
+  const disc = r05(j.disc?.chf || 0);
   const qL = S.qual.filter(q => perQ[q.id]).map(q => ({id:q.id, nome:q.nome, costo:q.costo, min:perQ[q.id].min, persone:perQ[q.id].ops.size, imp:r05(perQ[q.id].imp)}));
   lav = qL.reduce((a,x) => a + x.imp, 0);
-  return {min, lav, qL, macL, macTot, km, tras, tot: lav+macTot+tras};
+  return {min, lav, qL, macL, macTot, km, tras, tTipo, giorniTr, disc, tot: lav+macTot+tras+disc};
 }
 function myTimb(op,d){ return S.timb.filter(t => t.op===op && t.d===d).sort((a,b) => a.ora<b.ora?-1:a.ora>b.ora?1:0); }
 function dayCalc(op,d){
@@ -597,7 +609,7 @@ function bollRows(){
 }
 function viewBollettini(){
   const [,,label] = period(), rows = bollRows();
-  const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,tot:0});
+  const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, di:t.di+c.disc, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,di:0,tot:0});
   const daCtrl = rows.filter(r => r.j.stato==='completato' && !r.j.appr).length, admin = role()==='admin';
   return `<section class="toolbar"><div><h1>Bollettini</h1><p class="muted" style="margin:2px 0 0">${admin ? 'Controlla e approva i bollettini dei lavori completati: solo quelli approvati arrivano all\'amministrazione.' : 'Bollettini controllati e approvati dall\'amministratore, pronti da scaricare.'}</p></div></section>
   <section class="filters">
@@ -614,9 +626,9 @@ function viewBollettini(){
     <div class="stat"><b>${chf(tot.tot)}</b><span>totale CHF, IVA esclusa</span></div>
   </div>
   <div class="tbl-wrap"><table>
-    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Totale CHF</th><th></th></tr></thead>
-    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="9" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
-    ${rows.length?`<tfoot><tr><td colspan="4">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
+    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Discarica</th><th class="n">Totale CHF</th><th></th></tr></thead>
+    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n">${chf(c.disc)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="10" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="4">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.di)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
   </table></div>
   <p class="hint">Nella versione reale: PDF del singolo bollettino e ZIP di tutto il periodo, scaricati in locale.</p>`;
 }
@@ -637,8 +649,24 @@ function verificaOre(j){
   <p style="margin:0;font-size:13.5px">Stima ${hm(stima)} h · registrate ${hm(tot)} h${stima?` (<b>${sc>0?'+':''}${sc}%</b>)`:''}${Math.abs(sc)>=25?' <span class="pill warn">molto diversa dalla stima</span>':''}</p>
   ${daGuardare ? `<div class="warnbox">${daGuardare===1?'1 riga da guardare':daGuardare+' righe da guardare'} prima di approvare.</div>` : '<div class="okbox">Ore coerenti con le timbrature.</div>'}</section>`;
 }
+function extraBox(j){
+  const admin = role()==='admin', d = j.disc || {};
+  const puoQta = admin || (j.ops.includes(st.uid) && lavoroAperto(j));
+  const info = [admin ? `Trasferta: ${TRASF_LABEL[trasfTipo(j)].toLowerCase()}${j.trasf?'':' (predefinita)'}` : '', d.qta ? `Discarica: ${d.qta} ${unitaNome(d.unita)}` : ''].filter(Boolean).join(' · ');
+  if(!puoQta) return info ? `<p class="muted" style="margin:0">${info}</p>` : '';
+  return `<details class="corr"${admin?'':''}><summary>${admin ? 'Trasferta e tassa discarica' : 'Discarica'}${info?` <span class="muted" style="font-weight:400">· ${info}</span>`:''}</summary>
+  <form id="extraform" class="corr-form">
+    ${admin ? `<div class="field"><label for="xf-trasf">Trasferta di questo lavoro</label><select id="xf-trasf"><option value="" ${!j.trasf?'selected':''}>Predefinita (${TRASF_LABEL[S.trasf.tipo].toLowerCase()})</option>${Object.entries(TRASF_LABEL).map(([k,l])=>`<option value="${k}" ${j.trasf===k?'selected':''}>${l}</option>`).join('')}</select></div>` : ''}
+    <div class="row">
+      <div class="field" style="flex:1 1 120px"><label for="xf-qta">Quantità in discarica (facoltativa)</label><input id="xf-qta" type="number" min="0" step="0.1" value="${d.qta ?? ''}"></div>
+      <div class="field" style="flex:0 0 90px"><label for="xf-unita">Unità</label><select id="xf-unita"><option value="m3" ${d.unita!=='kg'?'selected':''}>m³</option><option value="kg" ${d.unita==='kg'?'selected':''}>kg</option></select></div>
+      ${admin ? `<div class="field" style="flex:1 1 140px"><label for="xf-chf">Tassa discarica CHF (una tantum)</label><input id="xf-chf" type="number" min="0" step="0.05" value="${d.chf || ''}"></div>` : ''}
+    </div>
+    <div><button class="btn" type="submit">Salva</button></div>
+  </form></details>`;
+}
 function puoCorreggere(j, r){
-  return role()==='admin' || r.op===st.uid || (isCapo(st.uid) && j.ops.includes(st.uid) && j.ops.includes(r.op));
+  return role()==='admin' || (lavoroAperto(j) && (r.op===st.uid || (isCapo(st.uid) && j.ops.includes(st.uid) && j.ops.includes(r.op))));
 }
 function deleteBox(j, i){
   const r = j.regs[i], altri = st.uid !== r.op;
@@ -755,8 +783,9 @@ function viewImpostazioni(){
       <form id="macform" class="row"><div class="field"><label for="nm-nome">Nuovo macchinario</label><input id="nm-nome" type="text" required placeholder="Es. Arieggiatore"></div><div class="field" style="flex:0 0 110px"><label for="nm-costo">CHF/h</label><input id="nm-costo" type="number" min="0" step="0.5" required></div><button class="btn" type="submit">Aggiungi</button></form>
     </section>
     <section class="card"><h2>Trasferta</h2>
-      <div class="row tight"><input type="number" min="0" step="0.05" id="km-rate" data-set="km" value="${S.km.toFixed(2)}" aria-label="Tariffa trasferta"><span>CHF per km</span></div>
-      <p class="muted" style="font-size:13px">Da decidere con il giardiniere: a km, a forfait o a tempo.</p>
+      <div class="field"><label for="tr-tipo">Modalità predefinita</label><select id="tr-tipo" data-set="trtipo">${Object.entries(TRASF_LABEL).map(([k,l])=>`<option value="${k}" ${S.trasf.tipo===k?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div class="row"><div class="field"><label for="km-rate">CHF per km</label><input type="number" min="0" step="0.05" id="km-rate" data-set="km" value="${S.trasf.km.toFixed(2)}"></div><div class="field"><label for="forfait-rate">Forfait CHF per giornata</label><input type="number" min="0" step="0.5" id="forfait-rate" data-set="forfait" value="${S.trasf.forfait.toFixed(2)}"></div></div>
+      <p class="muted" style="font-size:13px">Ogni lavoro può avere una modalità diversa (scheda lavoro o nuovo lavoro). Con il forfait conta ogni giornata in cui la trasferta è segnata.</p>
     </section>
     <section class="card"><h2>Vacanze programmate</h2>
       <div class="tbl-wrap"><table><thead><tr><th>Operaio</th><th>Dal</th><th>Al</th><th class="n">Giorni</th><th></th></tr></thead>
@@ -789,7 +818,7 @@ function macRow(sel='', min=''){ return `<div class="macrow"><select name="mac" 
 
 function drawerJob(j){
   const r = role(), cl = cliente(j), days = jobDays(j), admin = r==='admin';
-  const canReg = admin || (r==='operaio' && j.ops.includes(st.uid));
+  const canReg = admin || (r==='operaio' && j.ops.includes(st.uid) && lavoroAperto(j));
   const regOps = admin || isCapo(st.uid) ? j.ops : [st.uid];   // il capo inserisce il tempo di tutta la squadra
   const conflicts = j.ops.filter(o => days.some(d => onVac(o,d)));
   const c = jobCost(j);
@@ -805,6 +834,7 @@ function drawerJob(j){
     <dt>Squadra</dt><dd><div class="team" style="flex-direction:column;gap:3px">${j.ops.map(o=>`<span style="--c:${color(o)}"><i></i>${esc(uname(o))} <span class="muted">· ${esc(qualNome(user(o)?.q))}</span></span>`).join('')}</div></dd>
     <dt>Lavoro</dt><dd>${esc(j.note)||'–'}</dd>
   </dl>
+  ${extraBox(j)}
   ${conflicts.length?`<div class="warnbox">In vacanza durante il lavoro: ${conflicts.map(uname).join(', ')}.</div>`:''}
   <section style="display:flex;flex-direction:column;gap:10px"><h3>Ore registrate</h3>
   ${regs.length?`<ul class="regs">${regs.map(x=>`<li style="--c:${color(x.op)}"><div class="r-top"><strong>${fmtShort(x.data)} · ${esc(uname(x.op))}</strong><span>${hm(x.min)} h</span></div><div class="r-sub">${Object.entries(x.mac).map(([k,v])=>`${esc(S.mac.find(m=>m.id===k)?.nome||k)} ${hm(v)} h`).join(' · ') || 'Nessun macchinario'}${x.km?` · trasferta ${x.km} km`:''}</div>${(x.mod||[]).map(m=>`<div class="r-sub" style="color:var(--info)">Modificata il ${fmtShort(m.il)} da ${esc(uname(m.da))}: prima ${hm(m.prima.min)} h${m.prima.km?`, ${m.prima.km} km`:''}${m.motivo?' · '+esc(m.motivo):''}</div>`).join('')}${puoCorreggere(j, x) && st.drawer.edit==null && st.drawer.del==null ? `<div class="r-act"><button class="btn sm" data-act="editreg" data-i="${j.regs.indexOf(x)}">Modifica</button><button class="btn sm danger-text" data-act="delreg" data-i="${j.regs.indexOf(x)}">Elimina</button></div>` : ''}</li>`).join('')}</ul>`:'<p class="muted" style="margin:0">Ancora nessuna ora registrata.</p>'}
@@ -815,9 +845,11 @@ function drawerJob(j){
   ${admin && regs.length?`<section class="box"><h3>Riepilogo costi</h3><div class="tbl-wrap"><table><tbody>
     ${c.qL.map(q=>`<tr><td>${esc(q.nome)} (${q.persone===1?'1 persona':q.persone+' persone'}, ${hm(q.min)} h × ${chf(q.costo)})</td><td class="n">${chf(q.imp)}</td></tr>`).join('')}
     ${c.macL.map(m=>`<tr><td>${esc(m.nome)} (${hm(m.min)} h × ${chf(m.costo)})</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
-    ${c.km?`<tr><td>Trasferta (${c.km} km × ${chf(S.km)})</td><td class="n">${chf(c.tras)}</td></tr>`:''}
+    ${c.tras?`<tr><td>${c.tTipo==='km' ? `Trasferta (${c.km} km × ${chf(S.trasf.km)})` : `Trasferta forfait (${c.giorniTr} × ${chf(S.trasf.forfait)})`}</td><td class="n">${chf(c.tras)}</td></tr>`:''}
+    ${c.disc?`<tr><td>Tassa discarica${j.disc?.qta?` (${j.disc.qta} ${unitaNome(j.disc.unita)})`:''}</td><td class="n">${chf(c.disc)}</td></tr>`:''}
     </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
     <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Verifica ore e bollettino</button></div></section>`:''}
+  ${!admin && j.ops.includes(st.uid) && !lavoroAperto(j) ? `<div class="warnbox">Lavoro ${j.appr?'approvato':'completato'}: ore, macchinari e trasferta li può modificare solo l'amministratore.</div>` : ''}
   ${canReg && st.drawer.edit==null && st.drawer.del==null ?`<form id="regform" class="box" data-id="${esc(j.id)}">
     <h3>Registra lavoro</h3>
     <div class="field" style="max-width:260px"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
@@ -827,7 +859,7 @@ function drawerJob(j){
       ${!admin && !isCapo(st.uid) && j.ops.length>1 ? '<p class="muted" style="margin:0;font-size:13px">Il tempo dei colleghi lo inseriscono loro o il giardiniere capo.</p>' : ''}
     </div>
     <div class="field"><span class="lbl">Macchinari usati${admin?'':' (senza prezzi)'}</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
-    <div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta</label><div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div></div>
+    ${trasfTipo(j)==='nessuna' ? '' : `<div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta${trasfTipo(j)==='forfait'?' (forfait)':''}</label>${trasfTipo(j)==='km' ? '<div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div>' : ''}</div>`}
     <p class="err" id="rf-err" hidden></p>
     <div class="row"><button class="btn" type="submit" value="salva">Salva</button><button class="btn primary" type="submit" value="chiudi">Salva e chiudi lavoro</button></div>
   </form>`:''}
@@ -852,6 +884,7 @@ function drawerNew(){
       <div class="field"><label for="nf-start">Data inizio</label><input id="nf-start" type="date" required value="${TODAY}"></div>
       <div class="field"><label for="nf-end">Data fine</label><input id="nf-end" type="date" required value="${TODAY}" min="${TODAY}"></div>
       <div class="field" style="flex:0 0 110px"><label for="nf-dur">Ore stimate</label><input id="nf-dur" type="number" min="0.5" step="0.5" value="4" required></div>
+      <div class="field" style="flex:1 1 170px"><label for="nf-trasf">Trasferta</label><select id="nf-trasf"><option value="">Predefinita (${TRASF_LABEL[S.trasf.tipo].toLowerCase()})</option>${Object.entries(TRASF_LABEL).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></div>
     </div>
     <div class="field"><span class="lbl">Squadra</span><div class="ops-pick">${operai().map(o=>`<label style="--c:${o.colore}"><input type="checkbox" name="ops" value="${o.id}" id="nf-op-${o.id}"><i></i>${esc(o.nome)} <small class="disp" data-op="${o.id}"></small></label>`).join('')}</div></div>
     <div class="warnbox" id="nf-warn" hidden></div>
@@ -908,7 +941,8 @@ function drawerBoll(j){
     <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
       ${c.qL.map(q=>`<tr><td>${esc(q.nome)}${q.persone>1?` (${q.persone} persone)`:''}</td><td class="n">${hm(q.min)} h</td><td class="n">–</td><td class="n">${chf(q.imp)}</td></tr>`).join('')}
       ${c.macL.map(m=>`<tr><td>${esc(m.nome)}</td><td class="n">${hm(m.min)} h</td><td class="n">${chf(m.costo)}/h</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
-      ${c.km?`<tr><td>Trasferta</td><td class="n">${c.km} km</td><td class="n">${chf(S.km)}/km</td><td class="n">${chf(c.tras)}</td></tr>`:''}
+      ${c.tras ? (c.tTipo==='km' ? `<tr><td>Trasferta</td><td class="n">${c.km} km</td><td class="n">${chf(S.trasf.km)}/km</td><td class="n">${chf(c.tras)}</td></tr>` : `<tr><td>Trasferta forfait</td><td class="n">${c.giorniTr} ${c.giorniTr===1?'giornata':'giornate'}</td><td class="n">${chf(S.trasf.forfait)}</td><td class="n">${chf(c.tras)}</td></tr>`) : ''}
+      ${c.disc?`<tr><td>Tassa discarica (una tantum)</td><td class="n">${j.disc?.qta?`${j.disc.qta} ${unitaNome(j.disc.unita)}`:'–'}</td><td class="n">–</td><td class="n">${chf(c.disc)}</td></tr>`:''}
       <tr class="tot"><td colspan="3">Totale</td><td class="n">${chf(c.tot)}</td></tr>
     </tbody></table>
     <p class="fine-print">Importi IVA esclusa, arrotondati a 5 centesimi. Le tariffe orarie per qualifica non sono riportate.</p>
@@ -991,8 +1025,8 @@ document.addEventListener('click', e => {
     case 'del': { const id = a.dataset.id; S.jobs = S.jobs.filter(j => j.id !== id); st.drawer = null; save(); render(); toast(`Lavoro ${id} eliminato`); break; }
     case 'rnav': if(st.rMode==='anno'){ st.ry += +a.dataset.d; render(); break; } st.rm += +a.dataset.d; if(st.rm<0){st.rm=11;st.ry--;} if(st.rm>11){st.rm=0;st.ry++;} render(); break;
     case 'csv-b': {
-      const lines = ['ID;Cliente;Inizio;Fine;Stato;Approvato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Totale CHF'];
-      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], j.appr ? fmtD(j.appr) : '', hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.tot.toFixed(2)].join(';'));
+      const lines = ['ID;Cliente;Inizio;Fine;Stato;Approvato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Discarica CHF;Totale CHF'];
+      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], j.appr ? fmtD(j.appr) : '', hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.disc.toFixed(2), c.tot.toFixed(2)].join(';'));
       copyText('Bollettini · CSV', lines.join('\n')); break; }
     case 'csv-r': {
       if(st.rMode==='anno'){
@@ -1014,14 +1048,16 @@ document.addEventListener('change', e => {
   if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; if(j.stato!=='completato') delete j.appr; save(); render(); toast('Stato aggiornato'); return; }
   if(t.id==='r-op'){ st.rOp = t.value; render(); return; }
   if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
-  if(t.id==='rf-tr'){ document.getElementById('rf-km-row').hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); return; }
+  if(t.id==='rf-tr'){ const kr = document.getElementById('rf-km-row'); if(kr){ kr.hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); } return; }
   if(t.closest('#newform')){ syncDataFine(t); updateNewPreview(); return; }
+  if(t.dataset.set==='trtipo'){ S.trasf.tipo = t.value; save(); render(); toast('Modalità di trasferta aggiornata'); return; }
   if(t.dataset.set==='qual'){ user(t.dataset.id).q = t.value; save(); render(); toast('Qualifica aggiornata'); return; }
   if(t.dataset.set){
     const v = parseFloat(t.value); if(isNaN(v) || v<0){ toast('Valore non valido'); return; }
     if(t.dataset.set==='qcosto') S.qual.find(q => q.id===t.dataset.id).costo = v;
     if(t.dataset.set==='mac') S.mac.find(m => m.id===t.dataset.id).costo = v;
-    if(t.dataset.set==='km') S.km = v;
+    if(t.dataset.set==='km') S.trasf.km = v;
+    if(t.dataset.set==='forfait') S.trasf.forfait = v;
     save(); toast('Salvato');
   }
 });
@@ -1048,12 +1084,12 @@ document.addEventListener('submit', e => {
     if(!tempi.length){ err.textContent = 'Inserisci il tempo di almeno un giardiniere.'; err.hidden = false; return; }
     const mac = {};
     for(const row of f.querySelectorAll('.macrow')){ const id = row.querySelector('select').value, v = macMin(row); if(v>0) mac[id] = (mac[id]||0) + v; }
-    const km = f.querySelector('#rf-tr').checked ? (parseFloat(f.querySelector('#rf-km').value) || 0) : 0;
+    const trOn = !!f.querySelector('#rf-tr')?.checked, km = trOn && f.querySelector('#rf-km') ? (parseFloat(f.querySelector('#rf-km').value) || 0) : 0;
     const data = f.querySelector('#rf-data').value;
     tempi.forEach((t, i) => {   // macchinari e trasferta vanno sulla prima riga della giornata
       const r = j.regs.find(x => x.op===t.op && x.data===data);
-      if(r){ r.min = t.min; if(i===0){ r.mac = mac; r.km = km; } }
-      else j.regs.push({data, op:t.op, q:user(t.op)?.q, min:t.min, mac: i===0 ? mac : {}, km: i===0 ? km : 0});
+      if(r){ r.min = t.min; if(i===0){ r.mac = mac; r.km = km; r.tr = trOn; } }
+      else j.regs.push({data, op:t.op, q:user(t.op)?.q, min:t.min, mac: i===0 ? mac : {}, km: i===0 ? km : 0, tr: i===0 && trOn});
     });
     const ritirata = !!j.appr; delete j.appr;   // ore cambiate: il bollettino va ricontrollato
     const chiudi = e.submitter && e.submitter.value==='chiudi';
@@ -1074,9 +1110,25 @@ document.addEventListener('submit', e => {
     if(!S.clienti[cog]) S.clienti[cog] = {nome: nome || cog, ind, tel};
     else { if(nome) S.clienti[cog].nome = nome; if(ind) S.clienti[cog].ind = ind; if(tel) S.clienti[cog].tel = tel; }
     const id = nextId(start, cog);
-    S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), regs:[]});
+    S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), trasf: f.querySelector('#nf-trasf').value || undefined, regs:[]});
     const [y,mm] = start.split('-').map(Number); st.y = y; st.m = mm-1;
     st.drawer = {type:'job', id}; save(); render(); toast(`Creato ${id}`);
+    return;
+  }
+  if(f.id==='extraform'){
+    const j = findJob(st.drawer.id); if(!j) return;
+    const admin = role()==='admin';
+    if(!admin && !lavoroAperto(j)) return;
+    const qta = parseFloat(f.querySelector('#xf-qta').value), unita = f.querySelector('#xf-unita').value;
+    const d = j.disc || {};
+    d.qta = isNaN(qta) || qta <= 0 ? undefined : qta; d.unita = unita;
+    if(admin){
+      const chfV = parseFloat(f.querySelector('#xf-chf').value); d.chf = isNaN(chfV) || chfV < 0 ? 0 : chfV;
+      j.trasf = f.querySelector('#xf-trasf').value || undefined;
+    }
+    j.disc = d.qta || d.chf ? d : undefined;
+    const ritirata = !!j.appr; delete j.appr;
+    save(); render(); toast('Salvato' + (ritirata ? ' \u00b7 il bollettino va riapprovato' : ''));
     return;
   }
   if(f.id==='editform'){
