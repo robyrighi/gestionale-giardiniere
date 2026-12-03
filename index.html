@@ -87,6 +87,7 @@ textarea{min-height:70px;resize:vertical}
 .check{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--fg)}
 .check input{width:18px;height:18px;accent-color:var(--accent)}
 .err{color:var(--warn);font-size:13px;margin:0}
+.okbox{background:var(--ok-soft);color:var(--ok);border-radius:8px;padding:8px 12px;font-size:13.5px}
 
 /* Pills */
 .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
@@ -256,7 +257,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v3';
+const LS = 'gestionale-giardiniere-proto-v4';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -378,6 +379,8 @@ function seed(){
       creati++;
     }
   }
+  // Bollettini gia' controllati dall'amministratore: i lavori chiusi prima del 25.11; gli altri sono da controllare
+  for(const j of jobs) if(j.stato==='completato' && j.end < '2026-11-25') j.appr = addDays(j.end, 1 + Math.floor(rnd()*3));
   // Timbrature coerenti con le ore registrate (piccole differenze, qualche correzione)
   const timb = [], T = (op,d,min,tipo,luogo,corr=false) => timb.push({op, d, ora:fromMin(min), tipo, luogo, corr});
   for(const op of OPS){
@@ -420,7 +423,7 @@ function seed(){
 }
 
 let S;
-const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', drawer:null};
+const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', bFiltro:'tutti', drawer:null};
 function load(){
   try{ const raw = localStorage.getItem(LS); if(raw){ const o = JSON.parse(raw); if(o && o.S && Array.isArray(o.S.jobs)){ S = o.S; if(o.uid) st.uid = o.uid; return; } } }catch(e){}
   S = seed();
@@ -550,33 +553,47 @@ function period(){
 }
 function bollRows(){
   const [a,b] = period();
-  return S.jobs.filter(j => j.start>=a && j.start<=b && j.regs.length).sort((x,y) => x.start<y.start?-1:x.start>y.start?1:(x.id<y.id?-1:1)).map(j => ({j, c:jobCost(j)}));
+  return S.jobs.filter(j => j.start>=a && j.start<=b && j.regs.length
+    && (role()!=='amministrazione' || j.appr)                       // l'amministrazione vede solo i bollettini approvati
+    && (role()!=='admin' || st.bFiltro!=='controllo' || (j.stato==='completato' && !j.appr))).sort((x,y) => x.start<y.start?-1:x.start>y.start?1:(x.id<y.id?-1:1)).map(j => ({j, c:jobCost(j)}));
 }
 function viewBollettini(){
   const [,,label] = period(), rows = bollRows();
   const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,tot:0});
-  const done = rows.filter(r => r.j.stato==='completato').length;
-  return `<section class="toolbar"><div><h1>Bollettini</h1><p class="muted" style="margin:2px 0 0">Lavori con ore registrate, per data di inizio. Costi visibili solo ad amministratore e amministrazione.</p></div></section>
+  const daCtrl = rows.filter(r => r.j.stato==='completato' && !r.j.appr).length, admin = role()==='admin';
+  return `<section class="toolbar"><div><h1>Bollettini</h1><p class="muted" style="margin:2px 0 0">${admin ? 'Controlla e approva i bollettini dei lavori completati: solo quelli approvati arrivano all\'amministrazione.' : 'Bollettini controllati e approvati dall\'amministratore, pronti da scaricare.'}</p></div></section>
   <section class="filters">
     <div class="seg" role="group" aria-label="Periodo"><button data-act="bmode" data-m="mese" aria-pressed="${st.bMode==='mese'}">Mese</button><button data-act="bmode" data-m="sett" aria-pressed="${st.bMode==='sett'}">Settimana</button></div>
     <div class="month"><button class="icon-btn" data-act="bnav" data-d="-1" aria-label="Periodo precedente">‹</button><strong style="min-width:200px;text-align:center">${label}</strong><button class="icon-btn" data-act="bnav" data-d="1" aria-label="Periodo successivo">›</button></div>
+    ${admin ? `<div class="seg" role="group" aria-label="Filtro"><button data-act="bfiltro" data-f="tutti" aria-pressed="${st.bFiltro!=='controllo'}">Tutti</button><button data-act="bfiltro" data-f="controllo" aria-pressed="${st.bFiltro==='controllo'}">Da controllare</button></div>` : ''}
     <span class="grow"></span>
     <button class="btn" data-act="csv-b" ${rows.length?'':'disabled'}>Copia CSV</button>
   </section>
   <div class="stats">
     <div class="stat"><b>${rows.length}</b><span>bollettini nel periodo</span></div>
-    <div class="stat"><b>${done}</b><span>lavori completati</span></div>
+    ${admin ? `<div class="stat${daCtrl?' warn':''}"><b>${daCtrl}</b><span>da controllare</span></div>` : `<div class="stat"><b>${rows.length}</b><span>approvati dall'amministratore</span></div>`}
     <div class="stat"><b>${hm(tot.min)}</b><span>ore di lavoro</span></div>
     <div class="stat"><b>${chf(tot.tot)}</b><span>totale CHF, IVA esclusa</span></div>
   </div>
   <div class="tbl-wrap"><table>
-    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Totale CHF</th><th></th></tr></thead>
-    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Nessun lavoro con ore registrate in questo periodo.</td></tr>'}</tbody>
-    ${rows.length?`<tfoot><tr><td colspan="3">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
+    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Totale CHF</th><th></th></tr></thead>
+    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="9" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="4">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
   </table></div>
   <p class="hint">Nella versione reale: PDF del singolo bollettino e ZIP di tutto il periodo, scaricati in locale.</p>`;
 }
 
+function ctrlPill(j){
+  if(j.appr) return `<span class="pill completato">Approvato ${fmtShort(j.appr)}</span>`;
+  if(j.stato==='completato') return '<span class="pill warn">Da controllare</span>';
+  return '<span class="muted" style="font-size:13px">lavoro non chiuso</span>';
+}
+function approvalBox(j){
+  if(role()!=='admin') return j.appr ? `<div class="okbox">Approvato dall'amministratore il ${fmtD(j.appr)}.</div>` : '';
+  if(j.appr) return `<section class="box" style="border-color:var(--ok)"><p style="margin:0"><b>Approvato il ${fmtD(j.appr)}.</b> L'amministrazione lo vede e può scaricarlo. Se cambiano ore o macchinari, l'approvazione decade.</p><div><button class="btn sm danger-text" data-act="appr" data-id="${esc(j.id)}" data-v="0">Ritira approvazione</button></div></section>`;
+  if(j.stato!=='completato') return '<div class="warnbox">Il lavoro non è ancora completato: il bollettino si potrà approvare quando sarà chiuso.</div>';
+  return `<section class="box" style="border-color:var(--warn)"><p style="margin:0"><b>Da controllare.</b> Verifica ore, macchinari e trasferta: dopo l'approvazione il bollettino passa all'amministrazione.</p><div><button class="btn primary" data-act="appr" data-id="${esc(j.id)}" data-v="1">Approva bollettino</button></div></section>`;
+}
 function resRows(y=st.ry, m=st.rm){
   const op = st.rOp, a = monthStart(y,m), b = monthEnd(y,m);
   return daysBetween(a,b).map(d => {
@@ -787,6 +804,7 @@ function drawerBoll(j){
   const cl = cliente(j), c = jobCost(j), days = jobDays(j);
   const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d); return {d, ops:[...new Set(rs.map(r=>uname(r.op)))], min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
   return `${head('Anteprima bollettino', esc(j.id))}
+  ${approvalBox(j)}
   <article class="paper">
     <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
     <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
@@ -848,6 +866,12 @@ document.addEventListener('click', e => {
     case 'rmmac': a.closest('.macrow').remove(); break;
     case 'timb': timbra(a.dataset.t); break;
     case 'bmode': st.bMode = a.dataset.m; render(); break;
+    case 'bfiltro': st.bFiltro = a.dataset.f; render(); break;
+    case 'appr': {
+      const j = findJob(a.dataset.id); if(!j || role()!=='admin') break;
+      if(a.dataset.v==='1'){ if(j.stato!=='completato'){ toast('Si possono approvare solo lavori completati'); break; } j.appr = TODAY; }
+      else delete j.appr;
+      save(); render(); toast(a.dataset.v==='1' ? 'Bollettino approvato: ora lo vede l\'amministrazione' : 'Approvazione ritirata'); break; }
     case 'bnav':
       if(st.bMode==='mese'){ st.bm += +a.dataset.d; if(st.bm<0){st.bm=11;st.by--;} if(st.bm>11){st.bm=0;st.by++;} }
       else st.bWeek = addDays(st.bWeek, 7*(+a.dataset.d));
@@ -859,8 +883,8 @@ document.addEventListener('click', e => {
     case 'del': { const id = a.dataset.id; S.jobs = S.jobs.filter(j => j.id !== id); st.drawer = null; save(); render(); toast(`Lavoro ${id} eliminato`); break; }
     case 'rnav': if(st.rMode==='anno'){ st.ry += +a.dataset.d; render(); break; } st.rm += +a.dataset.d; if(st.rm<0){st.rm=11;st.ry--;} if(st.rm>11){st.rm=0;st.ry++;} render(); break;
     case 'csv-b': {
-      const lines = ['ID;Cliente;Inizio;Fine;Stato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Totale CHF'];
-      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.tot.toFixed(2)].join(';'));
+      const lines = ['ID;Cliente;Inizio;Fine;Stato;Approvato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Totale CHF'];
+      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], j.appr ? fmtD(j.appr) : '', hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.tot.toFixed(2)].join(';'));
       copyText('Bollettini · CSV', lines.join('\n')); break; }
     case 'csv-r': {
       if(st.rMode==='anno'){
@@ -879,7 +903,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if(t.id==='who'){ st.uid = t.value; st.view = null; st.drawer = null; st.filter = null; save(); render(); window.scrollTo(0,0); return; }
-  if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; save(); render(); toast('Stato aggiornato'); return; }
+  if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; if(j.stato!=='completato') delete j.appr; save(); render(); toast('Stato aggiornato'); return; }
   if(t.id==='r-op'){ st.rOp = t.value; render(); return; }
   if(t.id==='t-luogo'){ document.getElementById('t-nota-f').hidden = t.value!=='Altro'; return; }
   if(t.id==='rf-tr'){ document.getElementById('rf-km-row').hidden = !t.checked; if(t.checked) document.getElementById('rf-km').focus(); return; }
@@ -919,9 +943,10 @@ document.addEventListener('submit', e => {
     const km = f.querySelector('#rf-tr').checked ? (parseFloat(f.querySelector('#rf-km').value) || 0) : 0;
     const op = role()==='admin' ? f.querySelector('#rf-op').value : st.uid;
     j.regs.push({data:f.querySelector('#rf-data').value, op, min, mac, km});
+    const ritirata = !!j.appr; delete j.appr;   // ore cambiate: il bollettino va ricontrollato
     const chiudi = e.submitter && e.submitter.value==='chiudi';
     if(chiudi) j.stato = 'completato'; else if(j.stato==='programmato') j.stato = 'in corso';
-    save(); render(); toast(chiudi ? 'Salvato, lavoro completato' : 'Ore salvate');
+    save(); render(); toast((chiudi ? 'Salvato, lavoro completato' : 'Ore salvate') + (ritirata ? ' · approvazione del bollettino ritirata' : ''));
     return;
   }
   if(f.id==='newform'){

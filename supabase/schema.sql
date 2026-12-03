@@ -14,8 +14,9 @@
 --   8. Viste: bollettini, ore per giorno, mese e assenze
 --   9. Nome utente per il login
 --  10. Blocco cambio password
---  11. Interruttore 2FA e sabato
---  12. Primo amministratore
+--  11. Interruttore 2FA e assenze lun-ven
+--  12. Approvazione dei bollettini
+--  13. Primo amministratore
 --
 -- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
 -- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
@@ -649,7 +650,7 @@ before update of encrypted_password on auth.users
 for each row execute function public.trg_blocca_cambio_password();
 
 -- ---------------------------------------------------------------------
--- 11. Interruttore 2FA (0 = spento, 1 = obbligatorio) e sabato lavorativo
+-- 11. Interruttore 2FA (0 = spento, 1 = obbligatorio) e assenze lun-ven
 -- ---------------------------------------------------------------------
 insert into public.impostazioni (chiave, valore) values ('richiedi_2fa', 0)
 on conflict (chiave) do update set valore = excluded.valore;
@@ -666,18 +667,131 @@ revoke execute on function public.fn_mfa() from public, anon;
 grant execute on function public.fn_mfa() to authenticated;
 -- Per accendere il 2FA: update public.impostazioni set valore = 1 where chiave = 'richiedi_2fa';
 
--- Assenze contate da lunedi' a sabato
+-- Assenze contate da lunedi' a venerdi' (il sabato si puo' lavorare ma non conta come assenza)
 create or replace view public.v_assenze_mese with (security_invoker = true) as
 select a.operaio_id, a.tipo,
        date_trunc('month', d)::date as mese,
        count(*) as giorni
 from public.assenze a
 cross join lateral generate_series(a.dal, a.al, interval '1 day') d
-where extract(isodow from d) < 7
+where extract(isodow from d) < 6
 group by a.operaio_id, a.tipo, date_trunc('month', d);
 
 -- ---------------------------------------------------------------------
--- 12. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- 12. Approvazione dei bollettini
+--     Un lavoro completato va approvato dall'amministratore prima che
+--     l'amministrazione possa vederlo e scaricarlo. Se cambiano ore o
+--     macchinari, o il lavoro non e' piu' completato, l'approvazione decade.
+-- ---------------------------------------------------------------------
+alter table public.lavori
+  add column approvato_da uuid references public.profili(id),
+  add column approvato_il timestamptz,
+  add constraint lavori_approvato_solo_completato check (approvato_il is null or stato = 'completato');
+
+drop policy lavori_sel on public.lavori;
+create policy lavori_sel on public.lavori for select to authenticated using (
+  public.fn_admin()
+  or (public.fn_staff() and approvato_il is not null)   -- amministrazione: solo approvati
+  or public.fn_assegnato(id)
+);
+
+create or replace function public.approva_bollettino(p_lavoro_id text, p_approva boolean default true)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_admin() then
+    raise exception 'Solo l''amministratore puo'' approvare i bollettini';
+  end if;
+  if p_approva then
+    update public.lavori set approvato_da = auth.uid(), approvato_il = now()
+    where id = p_lavoro_id and stato = 'completato';
+    if not found then raise exception 'Si possono approvare solo lavori completati'; end if;
+  else
+    update public.lavori set approvato_da = null, approvato_il = null where id = p_lavoro_id;
+  end if;
+end;
+$$;
+revoke execute on function public.approva_bollettino(text, boolean) from public, anon;
+grant execute on function public.approva_bollettino(text, boolean) to authenticated;
+
+create or replace function public.trg_ritira_approvazione_reg()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  update public.lavori set approvato_da = null, approvato_il = null
+  where id in (coalesce(new.lavoro_id, old.lavoro_id), coalesce(old.lavoro_id, new.lavoro_id))
+    and approvato_il is not null;
+  return null;
+end;
+$$;
+create trigger ritira_approvazione_reg after insert or update or delete on public.registrazioni
+for each row execute function public.trg_ritira_approvazione_reg();
+
+create or replace function public.trg_ritira_approvazione_uso()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  update public.lavori l set approvato_da = null, approvato_il = null
+  from public.registrazioni r
+  where r.id = coalesce(new.registrazione_id, old.registrazione_id)
+    and l.id = r.lavoro_id and l.approvato_il is not null;
+  return null;
+end;
+$$;
+create trigger ritira_approvazione_uso after insert or update or delete on public.uso_macchinari
+for each row execute function public.trg_ritira_approvazione_uso();
+
+create or replace function public.trg_ritira_approvazione_stato()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if new.stato <> 'completato' then
+    new.approvato_da := null;
+    new.approvato_il := null;
+  end if;
+  return new;
+end;
+$$;
+create trigger ritira_approvazione_stato before update of stato on public.lavori
+for each row execute function public.trg_ritira_approvazione_stato();
+
+revoke execute on function public.trg_ritira_approvazione_reg(), public.trg_ritira_approvazione_uso(),
+  public.trg_ritira_approvazione_stato() from public, anon, authenticated;
+
+-- Vista bollettini con lo stato di approvazione (colonne in fondo)
+create or replace view public.v_bollettini with (security_invoker = true) as
+with ore as (
+  select r.lavoro_id,
+         sum(r.minuti) as minuti, sum(r.km) as km,
+         (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo_lavoro,
+         (round(sum(r.km * coalesce(c.tariffa_km, 0)) * 20) / 20)::numeric(10,2) as importo_trasferta
+  from public.registrazioni r
+  left join public.registrazioni_costi c on c.registrazione_id = r.id
+  group by r.lavoro_id
+),
+mac as (
+  select r.lavoro_id,
+         (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2) as importo_macchinari
+  from public.uso_macchinari u
+  join public.registrazioni r on r.id = u.registrazione_id
+  left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+  group by r.lavoro_id
+)
+select l.id, l.data_inizio, l.data_fine, l.stato, l.descrizione,
+       cl.nome as cliente, cl.indirizzo,
+       coalesce(o.minuti, 0)::int as minuti, coalesce(o.km, 0) as km,
+       coalesce(o.importo_lavoro, 0)::numeric(10,2) as importo_lavoro,
+       coalesce(m.importo_macchinari, 0)::numeric(10,2) as importo_macchinari,
+       coalesce(o.importo_trasferta, 0)::numeric(10,2) as importo_trasferta,
+       (coalesce(o.importo_lavoro, 0) + coalesce(m.importo_macchinari, 0) + coalesce(o.importo_trasferta, 0))::numeric(10,2) as totale,
+       l.approvato_il, l.approvato_da
+from public.lavori l
+join public.clienti cl on cl.id = l.cliente_id
+left join ore o on o.lavoro_id = l.id
+left join mac m on m.lavoro_id = l.id;
+
+-- ---------------------------------------------------------------------
+-- 13. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo

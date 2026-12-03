@@ -18,7 +18,11 @@ Dati inventati (novembre e dicembre 2026), nessun collegamento al database. Con 
 
 - **Amministratore:** crea e assegna i lavori, vede tutto, compresi i costi; unico che può eliminare lavori e gestire utenti e password.
 - **Operaio:** vede i propri lavori, registra ore, macchinari e trasferta, timbra; non vede prezzi e non può cambiare la propria password.
-- **Amministrazione:** bollettini e resoconto ore (mensile e annuale); niente agenda, niente creazione lavori.
+- **Amministrazione:** bollettini approvati e resoconto ore (mensile e annuale); niente agenda, niente creazione lavori.
+
+## Approvazione dei bollettini
+
+Un lavoro completato produce un bollettino "da controllare". L'amministratore lo verifica e lo approva; solo allora l'amministrazione lo vede e lo scarica. Se dopo l'approvazione cambiano ore o macchinari, o il lavoro torna aperto, l'approvazione decade da sola. La regola vale nel database, non solo nell'app.
 
 ## Note
 
