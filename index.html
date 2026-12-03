@@ -257,7 +257,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v4';
+const LS = 'gestionale-giardiniere-proto-v5';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -381,6 +381,8 @@ function seed(){
   }
   // Bollettini gia' controllati dall'amministratore: i lavori chiusi prima del 25.11; gli altri sono da controllare
   for(const j of jobs) if(j.stato==='completato' && j.end < '2026-11-25') j.appr = addDays(j.end, 1 + Math.floor(rnd()*3));
+  const esempioMod = jobs.find(j => j.stato==='completato' && !j.appr && j.regs.length);
+  if(esempioMod){ const r = esempioMod.regs[0]; r.mod = [{il:'2026-12-02', da:'paolo', motivo:'Pausa pranzo non tolta, confermato con l\'operaio', prima:{min:r.min+45, mac:{...r.mac}, km:r.km}}]; }
   // Timbrature coerenti con le ore registrate (piccole differenze, qualche correzione)
   const timb = [], T = (op,d,min,tipo,luogo,corr=false) => timb.push({op, d, ora:fromMin(min), tipo, luogo, corr});
   for(const op of OPS){
@@ -583,6 +585,34 @@ function viewBollettini(){
   <p class="hint">Nella versione reale: PDF del singolo bollettino e ZIP di tutto il periodo, scaricati in locale.</p>`;
 }
 
+function verificaOre(j){
+  const rows = j.regs.map((r,i)=>({r,i})).sort((a,b)=> a.r.data<b.r.data?-1:a.r.data>b.r.data?1:(uname(a.r.op)<uname(b.r.op)?-1:1));
+  const tot = j.regs.reduce((a,r)=>a+r.min,0), stima = Math.round(j.dur*60), sc = stima ? Math.round((tot-stima)/stima*100) : 0;
+  let daGuardare = 0;
+  const body = rows.map(({r,i}) => {
+    const c = dayCalc(r.op, r.data), diff = c.work - c.boll, senza = !c.ts.length, flag = !senza && !c.open && Math.abs(diff)>=30;
+    if(flag || senza) daGuardare++;
+    const note = [senza?'<span class="pill warn">nessuna timbratura</span>':'', flag?'<span class="pill warn">da verificare</span>':'', c.corr?'<span class="pill corr">timbr. corretta</span>':'', (r.mod||[]).length?'<span class="pill corr">modificata</span>':''].join(' ');
+    return `<tr class="${flag||senza?'flag':''}"><td>${GG[dow(r.data)]} ${fmtShort(r.data)}</td><td>${esc(uname(r.op))}</td><td class="n">${hm(r.min)}</td><td class="n">${senza?'–':hm(c.work)}</td><td class="n">${hm(c.boll)}</td><td class="n"><b>${senza||c.open?'–':(diff>0?'+':'')+hm(diff)}</b></td><td>${note}</td><td class="n"><button class="btn sm" data-act="editreg" data-i="${i}">Modifica</button></td></tr>`;
+  }).join('');
+  return `<section class="box"><h3>Verifica ore</h3>
+  <p class="muted" style="margin:0;font-size:13px">Per ogni operaio e giorno: ore scritte su questo lavoro, ore timbrate quel giorno e ore scritte in totale quel giorno (tutti i lavori). La differenza confronta timbrate e scritte nel giorno.</p>
+  <div class="tbl-wrap"><table><thead><tr><th>Giorno</th><th>Operaio</th><th class="n">Qui</th><th class="n">Timbrate</th><th class="n">Scritte nel giorno</th><th class="n">Diff.</th><th>Note</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+  <p style="margin:0;font-size:13.5px">Stima ${hm(stima)} h · registrate ${hm(tot)} h${stima?` (<b>${sc>0?'+':''}${sc}%</b>)`:''}${Math.abs(sc)>=25?' <span class="pill warn">molto diversa dalla stima</span>':''}</p>
+  ${daGuardare ? `<div class="warnbox">${daGuardare===1?'1 riga da guardare':daGuardare+' righe da guardare'} prima di approvare.</div>` : '<div class="okbox">Ore coerenti con le timbrature.</div>'}</section>`;
+}
+function editRegForm(j, i){
+  const r = j.regs[i];
+  return `<form id="editform" class="box" data-i="${i}" style="border-color:var(--accent)">
+    <h3>Modifica ore · ${esc(uname(r.op))}, ${GG[dow(r.data)]} ${fmtD(r.data)}</h3>
+    <div class="field"><span class="lbl">Tempo</span><div class="row tight"><input id="ef-h" type="number" min="0" max="16" value="${Math.floor(r.min/60)}" aria-label="Ore"><span>h</span><input id="ef-m" type="number" min="0" max="59" step="5" value="${r.min%60}" aria-label="Minuti"><span>min</span></div></div>
+    <div class="field"><span class="lbl">Macchinari</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px">${Object.entries(r.mac||{}).map(([k,v])=>macRow(k,v)).join('')}</div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
+    <div class="field"><label for="ef-km">Trasferta (km)</label><input id="ef-km" type="number" min="0" value="${r.km||0}"></div>
+    <div class="field"><label for="ef-motivo">Motivo della modifica (obbligatorio, lo vede anche l'operaio)</label><input id="ef-motivo" type="text" placeholder="Es. pausa non tolta, confermato con l'operaio"></div>
+    <p class="err" id="ef-err" hidden></p>
+    <div class="row"><button class="btn primary" type="submit">Salva modifica</button><button class="btn" type="button" data-act="editno">Annulla</button></div>
+  </form>`;
+}
 function ctrlPill(j){
   if(j.appr) return `<span class="pill completato">Approvato ${fmtShort(j.appr)}</span>`;
   if(j.stato==='completato') return '<span class="pill warn">Da controllare</span>';
@@ -707,7 +737,7 @@ function renderDrawer(){
 }
 const head = (small, title) => `<div class="d-head"><div>${small?`<p class="jid-big">${small}</p>`:''}<h2>${title}</h2></div><button class="icon-btn" data-act="close" aria-label="Chiudi">×</button></div>`;
 
-function macRow(){ return `<div class="macrow"><select name="mac" aria-label="Macchinario">${S.mac.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select><input name="macmin" type="number" min="0" step="15" placeholder="min" aria-label="Minuti di uso"><span class="muted">min</span><button type="button" class="icon-btn" data-act="rmmac" aria-label="Rimuovi macchinario">×</button></div>`; }
+function macRow(sel='', min=''){ return `<div class="macrow"><select name="mac" aria-label="Macchinario">${S.mac.map(m=>`<option value="${m.id}" ${m.id===sel?'selected':''}>${esc(m.nome)}</option>`).join('')}</select><input name="macmin" type="number" min="0" step="15" placeholder="min" value="${min}" aria-label="Minuti di uso"><span class="muted">min</span><button type="button" class="icon-btn" data-act="rmmac" aria-label="Rimuovi macchinario">×</button></div>`; }
 
 function drawerJob(j){
   const r = role(), cl = cliente(j), days = jobDays(j), admin = r==='admin';
@@ -728,14 +758,14 @@ function drawerJob(j){
   </dl>
   ${conflicts.length?`<div class="warnbox">In vacanza durante il lavoro: ${conflicts.map(uname).join(', ')}.</div>`:''}
   <section style="display:flex;flex-direction:column;gap:10px"><h3>Ore registrate</h3>
-  ${regs.length?`<ul class="regs">${regs.map(x=>`<li style="--c:${color(x.op)}"><div class="r-top"><strong>${fmtShort(x.data)} · ${esc(uname(x.op))}</strong><span>${hm(x.min)} h</span></div><div class="r-sub">${Object.entries(x.mac).map(([k,v])=>`${esc(S.mac.find(m=>m.id===k)?.nome||k)} ${hm(v)} h`).join(' · ') || 'Nessun macchinario'}${x.km?` · trasferta ${x.km} km`:''}</div></li>`).join('')}</ul>`:'<p class="muted" style="margin:0">Ancora nessuna ora registrata.</p>'}
+  ${regs.length?`<ul class="regs">${regs.map(x=>`<li style="--c:${color(x.op)}"><div class="r-top"><strong>${fmtShort(x.data)} · ${esc(uname(x.op))}</strong><span>${hm(x.min)} h</span></div><div class="r-sub">${Object.entries(x.mac).map(([k,v])=>`${esc(S.mac.find(m=>m.id===k)?.nome||k)} ${hm(v)} h`).join(' · ') || 'Nessun macchinario'}${x.km?` · trasferta ${x.km} km`:''}</div>${(x.mod||[]).map(m=>`<div class="r-sub" style="color:var(--info)">Modificata il ${fmtShort(m.il)} da ${esc(uname(m.da))}: prima ${hm(m.prima.min)} h${m.prima.km?`, ${m.prima.km} km`:''} · ${esc(m.motivo)}</div>`).join('')}</li>`).join('')}</ul>`:'<p class="muted" style="margin:0">Ancora nessuna ora registrata.</p>'}
   </section>
   ${admin && regs.length?`<section class="box"><h3>Riepilogo costi</h3><div class="tbl-wrap"><table><tbody>
     <tr><td>Lavoro (${hm(c.min)} h)</td><td class="n">${chf(c.lav)}</td></tr>
     ${c.macL.map(m=>`<tr><td>${esc(m.nome)} (${hm(m.min)} h × ${chf(m.costo)})</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
     ${c.km?`<tr><td>Trasferta (${c.km} km × ${chf(S.km)})</td><td class="n">${chf(c.tras)}</td></tr>`:''}
     </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
-    <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Vedi bollettino</button></div></section>`:''}
+    <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Verifica ore e bollettino</button></div></section>`:''}
   ${canReg?`<form id="regform" class="box" data-id="${esc(j.id)}">
     <h3>Registra lavoro</h3>
     <div class="row">
@@ -803,8 +833,11 @@ function updateNewPreview(){
 function drawerBoll(j){
   const cl = cliente(j), c = jobCost(j), days = jobDays(j);
   const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d); return {d, ops:[...new Set(rs.map(r=>uname(r.op)))], min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
+  const admin = role()==='admin', ed = st.drawer.edit;
   return `${head('Anteprima bollettino', esc(j.id))}
   ${approvalBox(j)}
+  ${admin && j.regs.length ? verificaOre(j) : ''}
+  ${admin && ed!=null && j.regs[ed] ? editRegForm(j, ed) : ''}
   <article class="paper">
     <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
     <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
@@ -867,6 +900,8 @@ document.addEventListener('click', e => {
     case 'timb': timbra(a.dataset.t); break;
     case 'bmode': st.bMode = a.dataset.m; render(); break;
     case 'bfiltro': st.bFiltro = a.dataset.f; render(); break;
+    case 'editreg': st.drawer.edit = +a.dataset.i; renderDrawer(); document.getElementById('editform')?.scrollIntoView({block:'start', behavior:'smooth'}); document.getElementById('ef-h')?.focus({preventScroll:true}); break;
+    case 'editno': st.drawer.edit = null; renderDrawer(); break;
     case 'appr': {
       const j = findJob(a.dataset.id); if(!j || role()!=='admin') break;
       if(a.dataset.v==='1'){ if(j.stato!=='completato'){ toast('Si possono approvare solo lavori completati'); break; } j.appr = TODAY; }
@@ -965,6 +1000,23 @@ document.addEventListener('submit', e => {
     S.jobs.push({id, start, end, cog, ops, stato:'programmato', dur: parseFloat(f.querySelector('#nf-dur').value) || 0, note: f.querySelector('#nf-note').value.trim(), regs:[]});
     const [y,mm] = start.split('-').map(Number); st.y = y; st.m = mm-1;
     st.drawer = {type:'job', id}; save(); render(); toast(`Creato ${id}`);
+    return;
+  }
+  if(f.id==='editform'){
+    const j = findJob(st.drawer.id), r = j && j.regs[+f.dataset.i], err = f.querySelector('#ef-err');
+    if(!r) return;
+    const h = parseInt(f.querySelector('#ef-h').value || '0', 10), m = parseInt(f.querySelector('#ef-m').value || '0', 10);
+    const min = (isNaN(h)?0:h)*60 + (isNaN(m)?0:m), motivo = f.querySelector('#ef-motivo').value.trim();
+    if(min <= 0){ err.textContent = 'Il tempo deve essere maggiore di zero.'; err.hidden = false; return; }
+    if(!motivo){ err.textContent = 'Scrivi il motivo della modifica.'; err.hidden = false; f.querySelector('#ef-motivo').focus(); return; }
+    const mac = {};
+    for(const row of f.querySelectorAll('.macrow')){ const id = row.querySelector('select').value, v = parseInt(row.querySelector('input').value || '0', 10); if(v>0) mac[id] = (mac[id]||0) + v; }
+    const km = Math.max(0, parseFloat(f.querySelector('#ef-km').value) || 0);
+    r.mod = (r.mod || []).concat({il:TODAY, da:st.uid, motivo, prima:{min:r.min, mac:{...r.mac}, km:r.km}});
+    r.min = min; r.mac = mac; r.km = km;
+    const ritirata = !!j.appr; delete j.appr;
+    st.drawer.edit = null; save(); render();
+    toast('Modifica salvata' + (ritirata ? ' \u00b7 il bollettino va riapprovato' : ''));
     return;
   }
   if(f.id==='corrform'){

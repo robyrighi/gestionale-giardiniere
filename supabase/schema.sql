@@ -16,7 +16,8 @@
 --  10. Blocco cambio password
 --  11. Interruttore 2FA e assenze lun-ven
 --  12. Approvazione dei bollettini
---  13. Primo amministratore
+--  13. Verifica ore e storico modifiche
+--  14. Primo amministratore
 --
 -- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
 -- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
@@ -791,7 +792,103 @@ left join ore o on o.lavoro_id = l.id
 left join mac m on m.lavoro_id = l.id;
 
 -- ---------------------------------------------------------------------
--- 13. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- 13. Verifica ore e storico delle modifiche manuali
+--     Chi modifica una registrazione non sua (l'amministratore) deve indicare
+--     il motivo; ogni modifica o eliminazione resta nello storico, visibile
+--     allo staff e all'operaio interessato. Le modifiche ritirano anche
+--     l'approvazione del bollettino (sezione 12).
+-- ---------------------------------------------------------------------
+alter table public.registrazioni add column motivo_modifica text not null default '';
+
+create table public.registrazioni_storico (
+  id                bigint generated always as identity primary key,
+  registrazione_id  bigint not null,
+  lavoro_id         text not null,
+  operaio_id        uuid not null,
+  operazione        text not null check (operazione in ('modifica', 'eliminazione', 'macchinari')),
+  modificato_da     uuid,
+  modificato_il     timestamptz not null default now(),
+  motivo            text not null default '',
+  prima             jsonb,
+  dopo              jsonb
+);
+create index registrazioni_storico_lavoro_idx on public.registrazioni_storico (lavoro_id);
+create index registrazioni_storico_reg_idx on public.registrazioni_storico (registrazione_id);
+alter table public.registrazioni_storico enable row level security;
+create policy storico_sel on public.registrazioni_storico for select to authenticated using (
+  public.fn_staff() or (public.fn_operaio() and operaio_id = auth.uid())
+);
+
+create or replace function public.trg_registrazioni_motivo()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if (old.minuti, old.km, old.data) is distinct from (new.minuti, new.km, new.data)
+     and auth.uid() is distinct from old.operaio_id
+     and current_user not in ('postgres', 'supabase_admin')
+     and coalesce(trim(new.motivo_modifica), '') = '' then
+    raise exception 'Indica il motivo della modifica' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+create trigger registrazioni_motivo before update on public.registrazioni
+for each row execute function public.trg_registrazioni_motivo();
+
+create or replace function public.trg_registrazioni_storico()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if tg_op = 'UPDATE' and (old.minuti, old.km, old.data, old.nota) is not distinct from (new.minuti, new.km, new.data, new.nota) then
+    return null;
+  end if;
+  insert into public.registrazioni_storico (registrazione_id, lavoro_id, operaio_id, operazione, modificato_da, motivo, prima, dopo)
+  values (old.id, old.lavoro_id, old.operaio_id,
+          case when tg_op = 'DELETE' then 'eliminazione' else 'modifica' end,
+          auth.uid(),
+          case when tg_op = 'DELETE' then old.motivo_modifica else new.motivo_modifica end,
+          to_jsonb(old) - 'motivo_modifica',
+          case when tg_op = 'UPDATE' then to_jsonb(new) - 'motivo_modifica' end);
+  return null;
+end;
+$$;
+create trigger registrazioni_storico after update or delete on public.registrazioni
+for each row execute function public.trg_registrazioni_storico();
+
+create or replace function public.trg_uso_macchinari_storico()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+declare r public.registrazioni;
+begin
+  select * into r from public.registrazioni where id = coalesce(new.registrazione_id, old.registrazione_id);
+  if r.id is null then return null; end if;
+  insert into public.registrazioni_storico (registrazione_id, lavoro_id, operaio_id, operazione, modificato_da, motivo, prima, dopo)
+  values (r.id, r.lavoro_id, r.operaio_id, 'macchinari', auth.uid(), r.motivo_modifica,
+          case when tg_op <> 'INSERT' then to_jsonb(old) end,
+          case when tg_op <> 'DELETE' then to_jsonb(new) end);
+  return null;
+end;
+$$;
+create trigger uso_macchinari_storico after update or delete on public.uso_macchinari
+for each row execute function public.trg_uso_macchinari_storico();
+
+revoke execute on function public.trg_registrazioni_motivo(), public.trg_registrazioni_storico(),
+  public.trg_uso_macchinari_storico() from public, anon, authenticated;
+
+-- Verifica ore: ogni registrazione accanto alle timbrature dello stesso operaio e giorno
+create or replace view public.v_verifica_ore with (security_invoker = true) as
+select r.id as registrazione_id, r.lavoro_id, r.operaio_id, r.data,
+       r.minuti as minuti_qui,
+       g.minuti_timbrati, g.minuti_bollettini as minuti_scritti_nel_giorno,
+       case when g.minuti_timbrati > 0 and not g.turno_aperto then g.differenza end as differenza,
+       (coalesce(g.minuti_timbrati, 0) = 0) as senza_timbrature,
+       coalesce(g.con_correzioni, false) as timbrature_corrette,
+       exists (select 1 from public.registrazioni_storico s where s.registrazione_id = r.id) as modificata
+from public.registrazioni r
+left join public.v_ore_giorno g on g.operaio_id = r.operaio_id and g.giorno = r.data;
+
+-- ---------------------------------------------------------------------
+-- 14. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo

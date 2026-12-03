@@ -24,6 +24,10 @@ Dati inventati (novembre e dicembre 2026), nessun collegamento al database. Con 
 
 Un lavoro completato produce un bollettino "da controllare". L'amministratore lo verifica e lo approva; solo allora l'amministrazione lo vede e lo scarica. Se dopo l'approvazione cambiano ore o macchinari, o il lavoro torna aperto, l'approvazione decade da sola. La regola vale nel database, non solo nell'app.
 
+## Verifica e modifica delle ore
+
+Prima di approvare, l'amministratore vede per ogni operaio e giorno le ore scritte sul lavoro accanto alle ore timbrate e al totale scritto quel giorno; sono segnalati giorni senza timbrature, differenze di almeno 30 minuti, timbrature corrette e scostamenti forti dalla stima. Se corregge una registrazione deve indicare il motivo: il valore precedente resta nello storico (`registrazioni_storico`), visibile anche all'operaio, e il bollettino va riapprovato.
+
 ## Note
 
 - Login con nome utente; l'indirizzo email in Supabase è interno (`<nome>@utenti.gestionale-giardiniere.ch`) e non riceve email.
