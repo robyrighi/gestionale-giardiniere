@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Accesso · Gestionale Giardiniere</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f3f5f0; --surface:#ffffff; --surface-2:#eaeee6; --fg:#1b241e; --muted:#5a665d; --line:#d6ddd2;
+  --accent:#2d6841; --accent-fg:#ffffff; --warn:#a35f10; --warn-soft:#f6e8d2; --ok:#2b7448; --ok-soft:#dbeee1;
+  --font-display:'Archivo','Helvetica Neue',Arial,sans-serif; --font-body:'IBM Plex Sans','Segoe UI',Roboto,Arial,sans-serif;
+}
+@media (prefers-color-scheme: dark){ :root{
+  --bg:#111613; --surface:#18201b; --surface-2:#202a23; --fg:#e4ebe5; --muted:#98a69c; --line:#2d3a31;
+  --accent:#7dc394; --accent-fg:#0e1a12; --warn:#e2a65a; --warn-soft:#3a2b16; --ok:#7dc394; --ok-soft:#1d3324; color-scheme:dark } }
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.45;display:grid;place-items:center;min-height:100vh;padding:24px max(16px,env(safe-area-inset-left,0px))}
+[hidden]{display:none!important}
+.card{width:min(380px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px 24px;display:flex;flex-direction:column;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:700;font-size:18px}
+h1{font-family:var(--font-display);font-size:22px;margin:0}
+p{margin:0}
+.muted{color:var(--muted);font-size:13.5px}
+label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:600;color:var(--muted)}
+input{font:inherit;color:var(--fg);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{font:inherit;font-weight:600;padding:11px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
+button:disabled{opacity:.6;cursor:wait}
+.msg{padding:10px 12px;border-radius:8px;font-size:14px}
+.msg.err{background:var(--warn-soft);color:var(--warn)}
+.msg.ok{background:var(--ok-soft);color:var(--ok)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:14px}
+dt{color:var(--muted)}
+dd{margin:0;font-weight:500}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--accent)"/><path d="M7 18c0-6 4-10 12-11-1 8-5 12-11 12m0-1 6-6" fill="none" stroke="var(--accent-fg)" stroke-width="1.8" stroke-linecap="round"/></svg>
+    Gestionale Giardiniere
+  </div>
+
+  <form id="f-login">
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div><h1>Accesso</h1><p class="muted">Prova di collegamento al database. L'app completa arriva nei prossimi passi.</p></div>
+      <label for="u">Nome utente o email<input id="u" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label for="p">Password<input id="p" type="password" autocomplete="current-password" required></label>
+      <div id="err" class="msg err" hidden></div>
+      <button id="b-login" type="submit">Accedi</button>
+    </div>
+  </form>
+
+  <section id="s-ok" hidden>
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="msg ok" id="ok-title">Accesso riuscito</div>
+      <dl>
+        <dt>Nome</dt><dd id="o-nome">–</dd>
+        <dt>Nome utente</dt><dd id="o-user">–</dd>
+        <dt>Ruolo</dt><dd id="o-ruolo">–</dd>
+        <dt>Lavori visibili</dt><dd id="o-lavori">–</dd>
+        <dt>Utenti visibili</dt><dd id="o-utenti">–</dd>
+      </dl>
+      <p class="muted">Il prototipo con i dati di esempio è su <a href="./">questa pagina</a>.</p>
+      <button id="b-logout" class="ghost" type="button">Esci</button>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// Chiave pubblica (anon): puo' stare nel codice, i permessi sono nel database.
+const SUPABASE_URL = 'https://poqsxixmccfhgewnquqf.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBvcXN4aXhtY2NmaGdld25xdXFmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTgxODIsImV4cCI6MjExMTg3NDE4Mn0.9QTJefBVT0WvD4vGFox1-oWZBZKjrWb3I9n91Fn8-Yo';
+const DOMINIO = 'utenti.gestionale-giardiniere.ch';
+const RUOLI = {admin:'Amministratore', operaio:'Operaio', amministrazione:'Amministrazione'};
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+
+function mostraErrore(t){ $('err').textContent = t; $('err').hidden = false; }
+
+async function mostraProfilo(user){
+  $('f-login').hidden = true; $('s-ok').hidden = false;
+  const { data: p, error } = await sb.from('profili').select('nome,cognome,username,ruolo').eq('id', user.id).maybeSingle();
+  if(error || !p){
+    $('ok-title').textContent = 'Accesso riuscito, ma il profilo non è leggibile';
+    $('ok-title').className = 'msg err';
+    return;
+  }
+  $('o-nome').textContent = `${p.nome} ${p.cognome}`.trim();
+  $('o-user').textContent = p.username || '–';
+  $('o-ruolo').textContent = RUOLI[p.ruolo] || p.ruolo;
+  const lav = await sb.from('lavori').select('id', {count:'exact', head:true});
+  const ute = await sb.from('profili').select('id', {count:'exact', head:true});
+  $('o-lavori').textContent = lav.error ? 'errore' : String(lav.count ?? 0);
+  $('o-utenti').textContent = ute.error ? 'errore' : String(ute.count ?? 0);
+}
+
+$('f-login').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('err').hidden = true;
+  const raw = $('u').value.trim().toLowerCase();
+  const email = raw.includes('@') ? raw : `${raw}@${DOMINIO}`;
+  $('b-login').disabled = true; $('b-login').textContent = 'Accesso in corso…';
+  const { data, error } = await sb.auth.signInWithPassword({ email, password: $('p').value });
+  $('b-login').disabled = false; $('b-login').textContent = 'Accedi';
+  if(error){
+    mostraErrore(/invalid/i.test(error.message) ? 'Nome utente o password errati.' : `Accesso non riuscito: ${error.message}`);
+    return;
+  }
+  $('p').value = '';
+  mostraProfilo(data.user);
+});
+
+$('b-logout').addEventListener('click', async () => {
+  await sb.auth.signOut();
+  $('s-ok').hidden = true; $('f-login').hidden = false;
+});
+
+sb.auth.getSession().then(({ data }) => { if(data.session) mostraProfilo(data.session.user); });
+</script>
+</body>
+</html>
