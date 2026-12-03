@@ -238,6 +238,19 @@ dl.facts dd{margin:0}
 .paper .tot td{font-weight:700;border-top:2px solid var(--fg)}
 .fine-print{font-size:12px;color:var(--muted);margin:0}
 
+.bozza{align-self:flex-start;background:var(--warn-soft);color:var(--warn);font-weight:700;font-size:12px;letter-spacing:.06em;padding:3px 10px;border-radius:4px}
+.selbar{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+#print-area{display:none}
+@media print{
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"]{--bg:#fff;--surface:#fff;--surface-2:#f1f3ef;--fg:#111;--muted:#555;--line:#bbb;--paper:#fff;--warn:#8a4f0c;--warn-soft:#f6e8d2;color-scheme:light}
+  body > *:not(#print-area){display:none!important}
+  body::before{display:none}
+  #print-area{display:block}
+  .print-page{break-after:page}
+  .print-page:last-child{break-after:auto}
+  .paper{border:0;padding:0;font-size:12px}
+  @page{size:A4;margin:16mm}
+}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:14px;z-index:80;box-shadow:0 6px 20px rgba(0,0,0,.2)}
 
 @media (max-width:860px){ .giornata{grid-template-columns:1fr} }
@@ -272,6 +285,7 @@ dl.facts dd{margin:0}
 <main><div class="wrap" id="app"></div></main>
 <div class="drawer-wrap" id="drawer-wrap" hidden><div class="scrim" data-act="close"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Dettaglio"></aside></div>
 <div id="toast" hidden></div>
+<div id="print-area" aria-hidden="true"></div>
 
 <script>
 const TODAY = '2026-12-03';
@@ -458,7 +472,7 @@ function seed(){
 }
 
 let S;
-const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', bFiltro:'tutti', tLuogo:null, drawer:null};
+const st = {uid:'paolo', view:null, y:2026, m:11, filter:null, by:2026, bm:11, bMode:'mese', bWeek:'2026-11-30', ry:2026, rm:11, rOp:'marco', rMode:'mese', bFiltro:'tutti', tLuogo:null, bSel:[], bFmt:'pdf', drawer:null};
 function load(){
   try{ const raw = localStorage.getItem(LS); if(raw){ const o = JSON.parse(raw); if(o && o.S && Array.isArray(o.S.jobs)){ S = o.S; if(o.uid) st.uid = o.uid; return; } } }catch(e){}
   S = seed();
@@ -625,12 +639,13 @@ function viewBollettini(){
     <div class="stat"><b>${hm(tot.min)}</b><span>ore di lavoro</span></div>
     <div class="stat"><b>${chf(tot.tot)}</b><span>totale CHF, IVA esclusa</span></div>
   </div>
+  ${barraSelezione(rows)}
   <div class="tbl-wrap"><table>
-    <thead><tr><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Discarica</th><th class="n">Totale CHF</th><th></th></tr></thead>
-    <tbody>${rows.map(({j,c}) => `<tr><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n">${chf(c.disc)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="10" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
-    ${rows.length?`<tfoot><tr><td colspan="4">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.di)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
+    <thead><tr><th><input type="checkbox" id="bsel-all" aria-label="Seleziona tutti" ${rows.length && selezionati().length===rows.length?'checked':''}></th><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Discarica</th><th class="n">Totale CHF</th><th></th></tr></thead>
+    <tbody>${rows.map(({j,c}) => `<tr><td><input type="checkbox" data-sel="${esc(j.id)}" aria-label="Seleziona ${esc(j.id)}" ${st.bSel.includes(j.id)?'checked':''}></td><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n">${chf(c.disc)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="11" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="5">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.di)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
   </table></div>
-  <p class="hint">Nella versione reale: PDF del singolo bollettino e ZIP di tutto il periodo, scaricati in locale.</p>`;
+  <p class="hint">Spunta i bollettini e scegli il formato: uno solo si scarica come file, più di uno in un unico ZIP. Ogni bollettino si può anche aprire, stampare o scaricare singolarmente.</p>`;
 }
 
 function verificaOre(j){
@@ -926,29 +941,214 @@ function updateNewPreview(){
   });
 }
 
-function drawerBoll(j){
+/* ---------- bollettino: un'unica fonte di dati per anteprima, stampa, PDF e Word ---------- */
+const DITTA = {nome:'Ditta di giardinaggio', riga2:'Intestazione, indirizzo e IDI da definire'};
+const NOTA_BOLL = 'Importi IVA esclusa, arrotondati a 5 centesimi. Le tariffe orarie per qualifica non sono riportate.';
+function datiBollettino(j){
   const cl = cliente(j), c = jobCost(j), days = jobDays(j);
-  const byDay = days.map(d => { const rs = j.regs.filter(r => r.data===d).sort((a,b) => S.qual.findIndex(q=>q.id===(a.q||user(a.op)?.q)) - S.qual.findIndex(q=>q.id===(b.q||user(b.op)?.q))); return {d, rs, min:rs.reduce((a,r)=>a+r.min,0)}; }).filter(x => x.min);
+  const ordQ = r => S.qual.findIndex(q => q.id === (r.q || user(r.op)?.q));
+  const giornate = days.map(d => {
+    const rs = j.regs.filter(r => r.data===d).sort((a,b) => ordQ(a) - ordQ(b));
+    return {d, rs, min: rs.reduce((a,r) => a + r.min, 0)};
+  }).filter(x => x.min).map(x => ({
+    giorno: `${GG[dow(x.d)]} ${fmtD(x.d)}`,
+    persone: x.rs.length,
+    dettaglio: x.rs.map(r => `${qualNome(r.q || user(r.op)?.q)} ${hm(r.min)} h`),
+    ore: hm(x.min)
+  }));
+  const voci = [
+    ...c.qL.map(q => [q.nome + (q.persone>1 ? ` (${q.persone} persone)` : ''), `${hm(q.min)} h`, '–', chf(q.imp)]),
+    ...c.macL.map(m => [m.nome, `${hm(m.min)} h`, `${chf(m.costo)}/h`, chf(m.imp)]),
+    ...(c.tras ? [c.tTipo==='km'
+      ? ['Trasferta', `${c.km} km`, `${chf(S.trasf.km)}/km`, chf(c.tras)]
+      : ['Trasferta forfait', `${c.giorniTr} ${c.giorniTr===1 ? 'giornata' : 'giornate'}`, chf(S.trasf.forfait), chf(c.tras)]] : []),
+    ...(c.disc ? [['Tassa discarica (una tantum)', j.disc?.qta ? `${j.disc.qta} ${unitaNome(j.disc.unita)}` : '–', '–', chf(c.disc)]] : [])
+  ];
+  return {
+    j, cl, giornate, voci, totale: chf(c.tot),
+    periodo: days.length>1 ? `${fmtD(j.start)} – ${fmtD(j.end)}` : fmtD(j.start),
+    bozza: !j.appr,
+    timbro: j.appr ? `Approvato il ${fmtD(j.appr)}` : 'BOZZA – non ancora approvato'
+  };
+}
+function paperHtml(j){
+  const b = datiBollettino(j), cl = b.cl;
+  return `<article class="paper">
+    ${b.bozza ? '<div class="bozza">BOZZA – non ancora approvato</div>' : ''}
+    <div class="paper-h"><div><div class="firm">${esc(DITTA.nome)}</div><div class="muted">${esc(DITTA.riga2)}</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">${esc(b.timbro)}</div></div></div>
+    <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${esc(b.periodo)}</b><div>${esc(j.note)}</div></div></div>
+    <table><thead><tr><th>Giornata</th><th class="n">Giardinieri</th><th>Qualifica e tempo</th><th class="n">Ore</th></tr></thead><tbody>${b.giornate.map(g=>`<tr><td>${esc(g.giorno)}</td><td class="n">${g.persone}</td><td>${g.dettaglio.map(esc).join('<br>')}</td><td class="n">${g.ore}</td></tr>`).join('')}</tbody></table>
+    <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
+      ${b.voci.map(v=>`<tr><td>${esc(v[0])}</td><td class="n">${esc(v[1])}</td><td class="n">${esc(v[2])}</td><td class="n">${esc(v[3])}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="3">Totale</td><td class="n">${b.totale}</td></tr>
+    </tbody></table>
+    <p class="fine-print">${NOTA_BOLL}</p>
+  </article>`;
+}
+function drawerBoll(j){
   const admin = role()==='admin', ed = st.drawer.edit;
   return `${head('Anteprima bollettino', esc(j.id))}
   ${approvalBox(j)}
+  <div class="row">
+    <button class="btn" data-act="stampa" data-id="${esc(j.id)}">Stampa</button>
+    <button class="btn" data-act="exp" data-f="pdf" data-id="${esc(j.id)}">Scarica PDF</button>
+    <button class="btn" data-act="exp" data-f="docx" data-id="${esc(j.id)}">Scarica Word</button>
+  </div>
+  ${IN_ANTEPRIMA ? '<p class="hint" style="margin:0">Nell\'anteprima di Claude stampa e download sono bloccati: provali sulla versione pubblicata su GitHub.</p>' : ''}
   ${admin && j.regs.length ? verificaOre(j) : ''}
   ${admin && ed!=null && j.regs[ed] ? editRegForm(j, ed) : ''}
-  <article class="paper">
-    <div class="paper-h"><div><div class="firm">Ditta di giardinaggio</div><div class="muted">Intestazione, indirizzo e IDI da definire</div></div><div style="text-align:right"><div><b>Bollettino di lavoro</b></div><div class="mono">${esc(j.id)}</div><div class="muted">Stato: ${STATI[j.stato]}</div></div></div>
-    <div class="row" style="align-items:flex-start;gap:24px"><div><div class="muted">Cliente</div><b>${esc(cl.nome)}</b><div>${esc(cl.ind)}</div>${cl.tel?`<div>Tel. ${esc(cl.tel)}</div>`:''}</div><div><div class="muted">Periodo</div><b>${days.length>1?`${fmtD(j.start)} – ${fmtD(j.end)}`:fmtD(j.start)}</b><div>${esc(j.note)}</div></div></div>
-    <table><thead><tr><th>Giornata</th><th class="n">Giardinieri</th><th>Qualifica e tempo</th><th class="n">Ore</th></tr></thead><tbody>${byDay.map(x=>`<tr><td>${GG[dow(x.d)]} ${fmtD(x.d)}</td><td class="n">${x.rs.length}</td><td>${x.rs.map(r=>`${esc(qualNome(r.q||user(r.op)?.q))} ${hm(r.min)} h`).join('<br>')}</td><td class="n">${hm(x.min)}</td></tr>`).join('')}</tbody></table>
-    <table><thead><tr><th>Voce</th><th class="n">Quantità</th><th class="n">Tariffa</th><th class="n">Importo CHF</th></tr></thead><tbody>
-      ${c.qL.map(q=>`<tr><td>${esc(q.nome)}${q.persone>1?` (${q.persone} persone)`:''}</td><td class="n">${hm(q.min)} h</td><td class="n">–</td><td class="n">${chf(q.imp)}</td></tr>`).join('')}
-      ${c.macL.map(m=>`<tr><td>${esc(m.nome)}</td><td class="n">${hm(m.min)} h</td><td class="n">${chf(m.costo)}/h</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
-      ${c.tras ? (c.tTipo==='km' ? `<tr><td>Trasferta</td><td class="n">${c.km} km</td><td class="n">${chf(S.trasf.km)}/km</td><td class="n">${chf(c.tras)}</td></tr>` : `<tr><td>Trasferta forfait</td><td class="n">${c.giorniTr} ${c.giorniTr===1?'giornata':'giornate'}</td><td class="n">${chf(S.trasf.forfait)}</td><td class="n">${chf(c.tras)}</td></tr>`) : ''}
-      ${c.disc?`<tr><td>Tassa discarica (una tantum)</td><td class="n">${j.disc?.qta?`${j.disc.qta} ${unitaNome(j.disc.unita)}`:'–'}</td><td class="n">–</td><td class="n">${chf(c.disc)}</td></tr>`:''}
-      <tr class="tot"><td colspan="3">Totale</td><td class="n">${chf(c.tot)}</td></tr>
-    </tbody></table>
-    <p class="fine-print">Importi IVA esclusa, arrotondati a 5 centesimi. Le tariffe orarie per qualifica non sono riportate.</p>
-  </article>
-  <p class="hint">Nella versione reale questo foglio si scarica in PDF.</p>`;
+  ${paperHtml(j)}`;
 }
+
+/* ---------- esportazione: librerie caricate solo quando servono ---------- */
+const IN_ANTEPRIMA = typeof location !== 'undefined' && location.protocol !== 'file:' && !/(^|\.)github\.io$/i.test(location.hostname) && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const LIBS = {
+  jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
+  autotable: 'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js',
+  jszip: 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'
+};
+const libCaricate = {};
+function carica(nome){
+  if(!libCaricate[nome]) libCaricate[nome] = new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = LIBS[nome]; s.onload = ok;
+    s.onerror = () => { delete libCaricate[nome]; ko(new Error('libreria non raggiungibile')); };
+    document.head.appendChild(s);
+  });
+  return libCaricate[nome];
+}
+async function libPdf(){ await carica('jspdf'); await carica('autotable'); return window.jspdf.jsPDF; }
+async function libZip(){ await carica('jszip'); return window.JSZip; }
+const nomeFile = (j, ext) => `Bollettino ${j.id}.${ext}`;
+// Il font standard del PDF copre l'alfabeto latino ma non trattini lunghi e simili
+const pdfTxt = s => String(s).replace(/[–—]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/³/g, '3');
+
+async function pdfBollettino(j){
+  const jsPDF = await libPdf(), b = datiBollettino(j), cl = b.cl;
+  const doc = new jsPDF({unit:'mm', format:'a4'}), W = 210, M = 18;
+  doc.setProperties({title: `Bollettino ${j.id}`});
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text(pdfTxt(DITTA.nome), M, 22);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(100); doc.text(pdfTxt(DITTA.riga2), M, 27.5);
+  doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Bollettino di lavoro', W-M, 22, {align:'right'});
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(j.id, W-M, 27.5, {align:'right'});
+  doc.setFontSize(9); doc.setTextColor(b.bozza ? 163 : 43, b.bozza ? 95 : 116, b.bozza ? 16 : 72); doc.text(pdfTxt(b.timbro), W-M, 32.5, {align:'right'});
+  doc.setDrawColor(30); doc.setLineWidth(0.6); doc.line(M, 36, W-M, 36);
+  const X2 = 112;
+  doc.setTextColor(110); doc.setFontSize(8); doc.text('CLIENTE', M, 44); doc.text('PERIODO', X2, 44);
+  doc.setTextColor(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text(pdfTxt(cl.nome), M, 49.5); doc.text(pdfTxt(b.periodo), X2, 49.5);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  const righeCl = [cl.ind, cl.tel ? `Tel. ${cl.tel}` : ''].filter(Boolean);
+  righeCl.forEach((t, i) => doc.text(pdfTxt(t), M, 55 + i*4.8));
+  const descr = doc.splitTextToSize(pdfTxt(j.note || ''), W - M - X2);
+  doc.text(descr, X2, 55);
+  let y = 55 + Math.max(righeCl.length, descr.length, 1) * 4.8 + 5;
+  const stile = {font:'helvetica', fontSize:9, cellPadding:2, textColor:20, lineColor:[190,196,186], lineWidth:0.2};
+  const testa = {fillColor:[234,238,230], textColor:30, fontStyle:'bold'};
+  doc.autoTable({
+    startY: y, margin:{left:M, right:M}, theme:'grid', styles: stile, headStyles: testa,
+    head: [['Giornata', 'Giardinieri', 'Qualifica e tempo', 'Ore']],
+    body: b.giornate.map(g => [g.giorno, String(g.persone), pdfTxt(g.dettaglio.join('\n')), g.ore]),
+    columnStyles: {0:{cellWidth:32}, 1:{halign:'right', cellWidth:24}, 3:{halign:'right', cellWidth:20}}
+  });
+  y = doc.lastAutoTable.finalY + 6;
+  doc.autoTable({
+    startY: y, margin:{left:M, right:M}, theme:'grid', styles: stile, headStyles: testa,
+    footStyles: {fillColor:[255,255,255], textColor:20, fontStyle:'bold', lineWidth:{top:0.6}, lineColor:[30,30,30]},
+    head: [['Voce', 'Quantità', 'Tariffa', 'Importo CHF']],
+    body: b.voci.map(v => v.map(pdfTxt)),
+    foot: [['Totale', '', '', b.totale]],
+    columnStyles: {1:{halign:'right', cellWidth:30}, 2:{halign:'right', cellWidth:28}, 3:{halign:'right', cellWidth:30}},
+    didParseCell: d => { if(d.section !== 'body' && d.column.index > 0) d.cell.styles.halign = 'right'; }
+  });
+  y = doc.lastAutoTable.finalY + 6;
+  doc.setFontSize(8); doc.setTextColor(110); doc.text(pdfTxt(NOTA_BOLL), M, y);
+  // filigrana nello spazio libero sotto il contenuto (l'intestazione segnala comunque la bozza)
+  if(b.bozza && y + 45 < 285){ doc.setTextColor(238, 222, 196); doc.setFont('helvetica', 'bold'); doc.setFontSize(60); doc.text('BOZZA', W/2, Math.min(y + 50, 250), {align:'center', angle:15}); }
+  return doc.output('blob');
+}
+
+// Word: file .docx scritto a mano (Office Open XML), impacchettato con JSZip
+const xmlEsc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;'}[c]));
+function wRun(t, o={}){
+  const rpr = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' + (o.b ? '<w:b/>' : '') + (o.col ? `<w:color w:val="${o.col}"/>` : '') + `<w:sz w:val="${o.sz || 20}"/>`;
+  return String(t).split('\n').map((x, i) => `${i ? '<w:r><w:br/></w:r>' : ''}<w:r><w:rPr>${rpr}</w:rPr><w:t xml:space="preserve">${xmlEsc(x)}</w:t></w:r>`).join('');
+}
+const wP = (t, o={}) => `<w:p><w:pPr><w:spacing w:after="${o.after ?? 80}"/>${o.jc ? `<w:jc w:val="${o.jc}"/>` : ''}</w:pPr>${t === '' ? '' : wRun(t, o)}</w:p>`;
+function wTable(head, rows, widths, align, foot){
+  const bordi = '<w:tblBorders>' + ['top','left','bottom','right','insideH','insideV'].map(k => `<w:${k} w:val="single" w:sz="4" w:space="0" w:color="BEC4BA"/>`).join('') + '</w:tblBorders>';
+  const cella = (t, i, o={}) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ''}</w:tcPr><w:p><w:pPr><w:spacing w:after="0"/>${align[i]==='r' ? '<w:jc w:val="right"/>' : ''}</w:pPr>${wRun(t, {b:o.b, sz:18})}</w:p></w:tc>`;
+  const riga = (r, o={}) => `<w:tr>${r.map((t, i) => cella(t, i, o)).join('')}</w:tr>`;
+  return `<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a,x) => a+x, 0)}" w:type="dxa"/>${bordi}<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${riga(head, {b:true, fill:'EAEEE6'})}${rows.map(r => riga(r)).join('')}${foot ? riga(foot, {b:true}) : ''}</w:tbl>`;
+}
+async function docxBollettino(j){
+  const JSZip = await libZip(), b = datiBollettino(j), cl = b.cl;
+  const corpo = [
+    wP(DITTA.nome, {b:true, sz:28, after:0}),
+    wP(DITTA.riga2, {sz:18, col:'666666', after:160}),
+    wP(`Bollettino di lavoro ${j.id}`, {b:true, sz:24, after:40}),
+    wP(b.timbro, {sz:18, b:b.bozza, col: b.bozza ? 'A35F10' : '2B7448', after:200}),
+    wP('CLIENTE', {sz:16, col:'666666', after:0}),
+    wP(cl.nome, {b:true, after:0}),
+    wP([cl.ind, cl.tel ? `Tel. ${cl.tel}` : ''].filter(Boolean).join('\n'), {after:160}),
+    wP('PERIODO', {sz:16, col:'666666', after:0}),
+    wP(b.periodo, {b:true, after:0}),
+    wP(j.note || '', {after:240}),
+    wTable(['Giornata', 'Giardinieri', 'Qualifica e tempo', 'Ore'], b.giornate.map(g => [g.giorno, String(g.persone), g.dettaglio.join('\n'), g.ore]), [2000, 1300, 4600, 1200], ['l','r','l','r']),
+    wP('', {after:200}),
+    wTable(['Voce', 'Quantità', 'Tariffa', 'Importo CHF'], b.voci, [3900, 1800, 1700, 1700], ['l','r','r','r'], ['Totale', '', '', b.totale]),
+    wP('', {after:120}),
+    wP(NOTA_BOLL, {sz:16, col:'666666'})
+  ].join('');
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${corpo}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/document.xml', docXml);
+  return zip.generateAsync({type:'blob', mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}
+
+function scarica(blob, nome){
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+async function esporta(ids, formato){
+  const jobs = ids.map(findJob).filter(Boolean);
+  if(!jobs.length) return;
+  if(IN_ANTEPRIMA){ toast('Nell\'anteprima di Claude i download sono bloccati: usa la versione su GitHub'); return; }
+  const ext = formato==='docx' ? 'docx' : 'pdf', crea = j => ext==='pdf' ? pdfBollettino(j) : docxBollettino(j);
+  toast(jobs.length>1 ? `Preparo ${jobs.length} bollettini…` : 'Preparo il bollettino…');
+  try{
+    if(jobs.length===1){ scarica(await crea(jobs[0]), nomeFile(jobs[0], ext)); }
+    else {
+      const JSZip = await libZip(), zip = new JSZip();
+      for(const j of jobs) zip.file(nomeFile(j, ext), await crea(j));
+      const [,,label] = period();
+      scarica(await zip.generateAsync({type:'blob'}), `Bollettini ${label.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} (${ext.toUpperCase()}).zip`);
+    }
+    toast(jobs.length>1 ? `ZIP con ${jobs.length} bollettini scaricato` : 'Bollettino scaricato');
+  }catch(e){ toast(`Esportazione non riuscita: ${e.message}`); }
+}
+function stampa(ids){
+  const jobs = ids.map(findJob).filter(Boolean);
+  if(!jobs.length) return;
+  if(IN_ANTEPRIMA){ toast('Nell\'anteprima di Claude la stampa è bloccata: usa la versione su GitHub'); return; }
+  document.getElementById('print-area').innerHTML = jobs.map(j => `<div class="print-page">${paperHtml(j)}</div>`).join('');
+  window.print();
+}
+const selezionati = () => { const vis = bollRows().map(r => r.j.id); return st.bSel.filter(id => vis.includes(id)); };
+function barraSelezione(rows){
+  if(!rows.length) return '';
+  const n = selezionati().length;
+  return `<section class="filters selbar">
+    <strong>${n ? (n===1 ? '1 bollettino selezionato' : `${n} bollettini selezionati`) : 'Seleziona i bollettini da scaricare o stampare'}</strong>
+    <span class="grow"></span>
+    <label class="who" for="b-formato">Formato <select id="b-formato"><option value="pdf" ${st.bFmt==='pdf'?'selected':''}>PDF</option><option value="docx" ${st.bFmt==='docx'?'selected':''}>Word</option></select></label>
+    <button class="btn primary" data-act="expsel" ${n?'':'disabled'}>${n>1 ? 'Scarica ZIP' : 'Scarica'}</button>
+    <button class="btn" data-act="stampasel" ${n?'':'disabled'}>Stampa</button>
+  </section>`;
+}
+
 function drawerText(){
   const t = st.drawer;
   return `${head('', esc(t.title))}<p class="muted" style="margin:0">La copia automatica non è riuscita: seleziona il testo e copialo.</p><textarea id="copytext" style="min-height:300px;font-family:var(--font-mono);font-size:12.5px" readonly>${esc(t.text)}</textarea>`;
@@ -998,6 +1198,10 @@ document.addEventListener('click', e => {
     case 'bmode': st.bMode = a.dataset.m; render(); break;
     case 'bfiltro': st.bFiltro = a.dataset.f; render(); break;
     case 'tluogo': st.tLuogo = a.dataset.l; render(); break;
+    case 'exp': esporta([a.dataset.id], a.dataset.f); break;
+    case 'stampa': stampa([a.dataset.id]); break;
+    case 'expsel': esporta(selezionati(), st.bFmt); break;
+    case 'stampasel': stampa(selezionati()); break;
     case 'delreg': st.drawer.del = +a.dataset.i; st.drawer.edit = null; renderDrawer(); document.getElementById('del-err')?.closest('.box')?.scrollIntoView({block:'center', behavior:'smooth'}); break;
     case 'delregno': st.drawer.del = null; renderDrawer(); break;
     case 'delregok': {
@@ -1044,6 +1248,9 @@ document.addEventListener('click', e => {
 
 document.addEventListener('change', e => {
   const t = e.target;
+  if(t.id==='bsel-all'){ st.bSel = t.checked ? bollRows().map(r => r.j.id) : []; render(); return; }
+  if(t.dataset.sel){ const id = t.dataset.sel; st.bSel = t.checked ? [...new Set([...st.bSel, id])] : st.bSel.filter(x => x !== id); render(); return; }
+  if(t.id==='b-formato'){ st.bFmt = t.value; return; }
   if(t.id==='who'){ st.uid = t.value; st.view = null; st.drawer = null; st.filter = null; save(); render(); window.scrollTo(0,0); return; }
   if(t.id==='j-stato'){ const j = findJob(t.dataset.id); j.stato = t.value; if(j.stato!=='completato') delete j.appr; save(); render(); toast('Stato aggiornato'); return; }
   if(t.id==='r-op'){ st.rOp = t.value; render(); return; }

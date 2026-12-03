@@ -37,3 +37,13 @@ Prima di approvare, l'amministratore vede per ogni operaio e giorno le ore scrit
 ## Qualifiche e tempo per persona
 
 Ogni operaio ha una qualifica: Giardiniere capo, Giardiniere diplomato, Giardiniere, Apprendista. La qualifica decide la tariffa (impostata dall'amministratore) ed e' copiata su ogni registrazione. Il tempo si inserisce per ciascun giardiniere, perche' puo' essere diverso (arrivato dopo, passato su un altro cantiere); il giardiniere capo puo' inserirlo per tutta la squadra. Il bollettino riporta per ogni giornata il numero di giardinieri, la qualifica e il tempo di ciascuno, senza nomi, e le voci di costo per qualifica.
+
+## Trasferta, discarica e blocco
+
+- Trasferta al km, forfait per giornata o nessuna: modalita' predefinita nelle impostazioni, modificabile per singolo lavoro. Tariffe decise dall'amministratore.
+- Tassa discarica una tantum per lavoro: importo dell'amministratore, quantita' facoltativa (kg o m3) indicabile dalla squadra.
+- Lavoro completato o approvato: ore, macchinari e trasferta modificabili solo dall'amministratore.
+
+## Stampa ed esportazione dei bollettini
+
+Ogni bollettino si stampa o si scarica in PDF o Word (.docx); selezionandone piu' di uno si scarica un unico ZIP. I file si generano nel browser (jsPDF, JSZip), nulla viene salvato sul server. Un bollettino non approvato esce come BOZZA.

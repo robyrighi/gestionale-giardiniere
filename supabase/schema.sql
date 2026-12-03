@@ -19,7 +19,8 @@
 --  13. Verifica ore e storico modifiche
 --  14. Qualifiche e tempo per persona
 --  15. Correzione/eliminazione ore, luogo timbratura
---  16. Primo amministratore
+--  16. Blocco dopo completamento, trasferta, discarica
+--  17. Primo amministratore
 --
 -- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
 -- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
@@ -1042,7 +1043,207 @@ update public.timbrature set luogo = 'Cantiere' where luogo not in ('Magazzino',
 alter table public.timbrature add constraint timbrature_luogo_check check (luogo in ('Magazzino', 'Cantiere'));
 
 -- ---------------------------------------------------------------------
--- 16. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- 16. Blocco dopo il completamento, trasferta per lavoro, tassa discarica
+--     Lavoro completato (o approvato): ore e macchinari modificabili solo
+--     dall'amministratore. Trasferta al km, forfait per giornata o nessuna
+--     (predefinita nelle impostazioni, modificabile per lavoro). Tassa
+--     discarica una tantum: quantita' visibile alla squadra, importo allo staff.
+-- ---------------------------------------------------------------------
+create or replace function public.fn_lavoro_aperto(p_lavoro_id text)
+returns boolean language sql stable security definer set search_path = public
+as $$ select coalesce((select stato <> 'completato' from public.lavori where id = p_lavoro_id), false); $$;
+revoke execute on function public.fn_lavoro_aperto(text) from public, anon;
+grant execute on function public.fn_lavoro_aperto(text) to authenticated;
+
+drop policy registrazioni_ins_op on public.registrazioni;
+create policy registrazioni_ins_op on public.registrazioni for insert to authenticated with check (
+  public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and operaio_id = auth.uid()
+  and exists (select 1 from public.lavori l where l.id = lavoro_id and data between l.data_inizio and l.data_fine)
+);
+drop policy registrazioni_upd_op on public.registrazioni;
+create policy registrazioni_upd_op on public.registrazioni for update to authenticated
+  using (public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and operaio_id = auth.uid())
+  with check (public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and operaio_id = auth.uid());
+drop policy registrazioni_del_op on public.registrazioni;
+create policy registrazioni_del_op on public.registrazioni for delete to authenticated
+  using (public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and operaio_id = auth.uid());
+drop policy registrazioni_ins_capo on public.registrazioni;
+create policy registrazioni_ins_capo on public.registrazioni for insert to authenticated with check (
+  public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and public.fn_in_squadra(lavoro_id, operaio_id)
+  and exists (select 1 from public.lavori l where l.id = lavoro_id and data between l.data_inizio and l.data_fine)
+);
+drop policy registrazioni_upd_capo on public.registrazioni;
+create policy registrazioni_upd_capo on public.registrazioni for update to authenticated
+  using (public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id))
+  with check (public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id) and public.fn_in_squadra(lavoro_id, operaio_id));
+drop policy registrazioni_del_capo on public.registrazioni;
+create policy registrazioni_del_capo on public.registrazioni for delete to authenticated
+  using (public.fn_capo() and public.fn_assegnato(lavoro_id) and public.fn_lavoro_aperto(lavoro_id));
+
+drop policy uso_ins_op on public.uso_macchinari;
+create policy uso_ins_op on public.uso_macchinari for insert to authenticated with check (
+  exists (select 1 from public.registrazioni r where r.id = registrazione_id and r.operaio_id = auth.uid()
+          and public.fn_assegnato(r.lavoro_id) and public.fn_lavoro_aperto(r.lavoro_id))
+);
+drop policy uso_del_op on public.uso_macchinari;
+create policy uso_del_op on public.uso_macchinari for delete to authenticated using (
+  exists (select 1 from public.registrazioni r where r.id = registrazione_id and r.operaio_id = auth.uid()
+          and public.fn_assegnato(r.lavoro_id) and public.fn_lavoro_aperto(r.lavoro_id))
+);
+drop policy uso_ins_capo on public.uso_macchinari;
+create policy uso_ins_capo on public.uso_macchinari for insert to authenticated with check (
+  public.fn_capo() and exists (select 1 from public.registrazioni r where r.id = registrazione_id
+                               and public.fn_assegnato(r.lavoro_id) and public.fn_lavoro_aperto(r.lavoro_id))
+);
+drop policy uso_del_capo on public.uso_macchinari;
+create policy uso_del_capo on public.uso_macchinari for delete to authenticated using (
+  public.fn_capo() and exists (select 1 from public.registrazioni r where r.id = registrazione_id
+                               and public.fn_assegnato(r.lavoro_id) and public.fn_lavoro_aperto(r.lavoro_id))
+);
+
+-- impostazioni.trasferta_tipo_predefinito: 1 = al km, 2 = forfait, 0 = nessuna
+insert into public.impostazioni (chiave, valore) values ('trasferta_tipo_predefinito', 1), ('trasferta_forfait_chf', 0)
+on conflict (chiave) do nothing;
+alter table public.lavori add column trasferta_tipo text check (trasferta_tipo in ('km', 'forfait', 'nessuna'));   -- null = predefinita
+alter table public.registrazioni add column trasferta boolean not null default false;   -- giornata con trasferta (conta per il forfait)
+alter table public.registrazioni_costi add column tariffa_forfait numeric(8,2) not null default 0;
+
+create or replace function public.trg_registrazioni_costi()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.registrazioni_costi (registrazione_id, tariffa_operaio, tariffa_km, tariffa_forfait)
+  values (
+    new.id,
+    coalesce(
+      (select tariffa_oraria from public.costi_utenti
+        where utente_id = new.operaio_id and valido_dal <= new.data
+        order by valido_dal desc limit 1),
+      (select tariffa_oraria from public.costi_qualifiche
+        where qualifica_id = new.qualifica_id and valido_dal <= new.data
+        order by valido_dal desc limit 1),
+      0),
+    coalesce((select valore from public.impostazioni where chiave = 'trasferta_chf_km'), 0),
+    coalesce((select valore from public.impostazioni where chiave = 'trasferta_forfait_chf'), 0)
+  );
+  return new;
+end;
+$$;
+
+alter table public.lavori
+  add column discarica_quantita numeric(10,2) check (discarica_quantita > 0),
+  add column discarica_unita text check (discarica_unita in ('kg', 'm3'));
+
+create table public.lavori_costi_extra (
+  lavoro_id      text primary key references public.lavori(id) on delete cascade on update cascade,
+  discarica_chf  numeric(10,2) not null default 0 check (discarica_chf >= 0)
+);
+alter table public.lavori_costi_extra enable row level security;
+create policy costi_extra_sel on public.lavori_costi_extra for select to authenticated using (public.fn_staff());
+create policy costi_extra_adm on public.lavori_costi_extra for all to authenticated using (public.fn_admin()) with check (public.fn_admin());
+
+create or replace function public.imposta_discarica(p_lavoro_id text, p_quantita numeric, p_unita text)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not (public.fn_admin() or (public.fn_assegnato(p_lavoro_id) and public.fn_lavoro_aperto(p_lavoro_id))) then
+    raise exception 'Non autorizzato';
+  end if;
+  update public.lavori
+     set discarica_quantita = nullif(p_quantita, 0),
+         discarica_unita = case when coalesce(p_quantita, 0) > 0 then p_unita end
+   where id = p_lavoro_id;
+end;
+$$;
+revoke execute on function public.imposta_discarica(text, numeric, text) from public, anon;
+grant execute on function public.imposta_discarica(text, numeric, text) to authenticated;
+
+create or replace function public.trg_ritira_approvazione_extra_lavoro()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if (old.trasferta_tipo, old.discarica_quantita, old.discarica_unita)
+     is distinct from (new.trasferta_tipo, new.discarica_quantita, new.discarica_unita) then
+    new.approvato_da := null; new.approvato_il := null;
+  end if;
+  return new;
+end;
+$$;
+create trigger ritira_approvazione_extra_lavoro before update on public.lavori
+for each row execute function public.trg_ritira_approvazione_extra_lavoro();
+
+create or replace function public.trg_ritira_approvazione_costi_extra()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  update public.lavori set approvato_da = null, approvato_il = null
+  where id = coalesce(new.lavoro_id, old.lavoro_id) and approvato_il is not null;
+  return null;
+end;
+$$;
+create trigger ritira_approvazione_costi_extra after insert or update or delete on public.lavori_costi_extra
+for each row execute function public.trg_ritira_approvazione_costi_extra();
+
+revoke execute on function public.trg_ritira_approvazione_extra_lavoro(), public.trg_ritira_approvazione_costi_extra()
+  from public, anon, authenticated;
+
+drop view public.v_bollettini;
+create view public.v_bollettini with (security_invoker = true) as
+with ore as (
+  select r.lavoro_id,
+         sum(r.minuti) as minuti, sum(r.km) as km,
+         (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo_lavoro,
+         (round(sum(r.km * coalesce(c.tariffa_km, 0)) * 20) / 20)::numeric(10,2) as importo_km,
+         count(distinct r.data) filter (where r.trasferta or r.km > 0) as giornate_trasferta,
+         max(coalesce(c.tariffa_forfait, 0)) as tariffa_forfait
+  from public.registrazioni r
+  left join public.registrazioni_costi c on c.registrazione_id = r.id
+  group by r.lavoro_id
+),
+mac as (
+  select r.lavoro_id,
+         (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2) as importo_macchinari
+  from public.uso_macchinari u
+  join public.registrazioni r on r.id = u.registrazione_id
+  left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+  group by r.lavoro_id
+),
+base as (
+  select l.*, cl.nome as cliente, cl.indirizzo, cl.telefono,
+         coalesce(l.trasferta_tipo,
+           case (select valore from public.impostazioni where chiave = 'trasferta_tipo_predefinito')
+             when 2 then 'forfait' when 0 then 'nessuna' else 'km' end) as trasferta_modalita
+  from public.lavori l
+  join public.clienti cl on cl.id = l.cliente_id
+)
+select b.id, b.data_inizio, b.data_fine, b.stato, b.descrizione,
+       b.cliente, b.indirizzo, b.telefono,
+       coalesce(o.minuti, 0)::int as minuti,
+       coalesce(o.km, 0) as km,
+       b.trasferta_modalita,
+       coalesce(o.giornate_trasferta, 0)::int as giornate_trasferta,
+       coalesce(o.importo_lavoro, 0)::numeric(10,2) as importo_lavoro,
+       coalesce(m.importo_macchinari, 0)::numeric(10,2) as importo_macchinari,
+       (case b.trasferta_modalita
+          when 'km' then coalesce(o.importo_km, 0)
+          when 'forfait' then coalesce(o.giornate_trasferta, 0) * coalesce(o.tariffa_forfait, 0)
+          else 0 end)::numeric(10,2) as importo_trasferta,
+       b.discarica_quantita, b.discarica_unita,
+       coalesce(x.discarica_chf, 0)::numeric(10,2) as importo_discarica,
+       (coalesce(o.importo_lavoro, 0) + coalesce(m.importo_macchinari, 0)
+        + case b.trasferta_modalita
+            when 'km' then coalesce(o.importo_km, 0)
+            when 'forfait' then coalesce(o.giornate_trasferta, 0) * coalesce(o.tariffa_forfait, 0)
+            else 0 end
+        + coalesce(x.discarica_chf, 0))::numeric(10,2) as totale,
+       b.approvato_il, b.approvato_da
+from base b
+left join ore o on o.lavoro_id = b.id
+left join mac m on m.lavoro_id = b.id
+left join public.lavori_costi_extra x on x.lavoro_id = b.id;
+
+-- ---------------------------------------------------------------------
+-- 17. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo
