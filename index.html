@@ -315,7 +315,7 @@ dl.facts dd{margin:0}
 
 <script>
 const TODAY = '2026-12-03';
-const LS = 'gestionale-giardiniere-proto-v9';
+const LS = 'gestionale-giardiniere-proto-v10';
 const MESI = ['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
 const GG = ['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const GIORNI_LUNGHI = ['Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato','Domenica'];
@@ -528,6 +528,10 @@ const visOp = op => role()==='operaio' ? op===st.uid : (!st.filter || st.filter.
 const visJob = j => role()==='operaio' ? j.ops.includes(st.uid) : (!st.filter || j.ops.some(o => st.filter.includes(o)));
 const pillCls = s => s.replace(' ','');
 
+function scontoLabel(j){
+  const sc = j.sconto; if(!sc) return '';
+  return `Sconto${sc.tipo==='pct' ? ` ${String(sc.val).replace('.', ',')}%` : ' una tantum'}${sc.motivo ? ` (${sc.motivo})` : ''}`;
+}
 function jobCost(j){
   let min=0, lav=0, km=0; const mac={}, perQ={};
   for(const r of j.regs){
@@ -544,7 +548,9 @@ function jobCost(j){
   const disc = r05(j.disc?.chf || 0);
   const qL = S.qual.filter(q => perQ[q.id]).map(q => ({id:q.id, nome:q.nome, costo:q.costo, min:perQ[q.id].min, persone:perQ[q.id].ops.size, imp:r05(perQ[q.id].imp)}));
   lav = qL.reduce((a,x) => a + x.imp, 0);
-  return {min, lav, qL, macL, macTot, km, tras, tTipo, giorniTr, disc, tot: lav+macTot+tras+disc};
+  const sub = r05(lav+macTot+tras+disc), sc = j.sconto;
+  const sconto = !sc || !(sc.val > 0) ? 0 : sc.tipo==='pct' ? r05(sub * Math.min(sc.val, 100) / 100) : Math.min(r05(sc.val), sub);
+  return {min, lav, qL, macL, macTot, km, tras, tTipo, giorniTr, disc, sub, sconto, tot: r05(sub - sconto)};
 }
 function myTimb(op,d){ return S.timb.filter(t => t.op===op && t.d===d).sort((a,b) => a.ora<b.ora?-1:a.ora>b.ora?1:0); }
 function dayCalc(op,d){
@@ -650,7 +656,7 @@ function bollRows(){
 }
 function viewBollettini(){
   const [,,label] = period(), rows = bollRows();
-  const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, di:t.di+c.disc, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,di:0,tot:0});
+  const tot = rows.reduce((t,{c}) => ({min:t.min+c.min, mac:t.mac+c.macTot, tr:t.tr+c.tras, di:t.di+c.disc, sc:t.sc+c.sconto, tot:t.tot+c.tot}), {min:0,mac:0,tr:0,di:0,sc:0,tot:0});
   const daCtrl = rows.filter(r => r.j.stato==='completato' && !r.j.appr).length, admin = role()==='admin';
   return `<section class="toolbar"><div><h1>Bollettini</h1><p class="muted" style="margin:2px 0 0">${admin ? 'Controlla e approva i bollettini dei lavori completati: solo quelli approvati arrivano all\'amministrazione.' : 'Bollettini controllati e approvati dall\'amministratore, pronti da scaricare.'}</p></div></section>
   <section class="filters">
@@ -669,9 +675,9 @@ function viewBollettini(){
   ${pendentiBox()}
   ${barraSelezione(rows)}
   <div class="tbl-wrap"><table>
-    <thead><tr><th><input type="checkbox" id="bsel-all" aria-label="Seleziona tutti" ${rows.length && selezionati().length===rows.length?'checked':''}></th><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Discarica</th><th class="n">Totale CHF</th><th></th></tr></thead>
-    <tbody>${rows.map(({j,c}) => `<tr><td><input type="checkbox" data-sel="${esc(j.id)}" aria-label="Seleziona ${esc(j.id)}" ${st.bSel.includes(j.id)?'checked':''}></td><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n">${chf(c.disc)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="11" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
-    ${rows.length?`<tfoot><tr><td colspan="5">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.di)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
+    <thead><tr><th><input type="checkbox" id="bsel-all" aria-label="Seleziona tutti" ${rows.length && selezionati().length===rows.length?'checked':''}></th><th>ID lavoro</th><th>Cliente</th><th>Stato</th><th>Controllo</th><th class="n">Ore</th><th class="n">Macchinari</th><th class="n">Trasferta</th><th class="n">Discarica</th><th class="n">Sconto</th><th class="n">Totale CHF</th><th></th></tr></thead>
+    <tbody>${rows.map(({j,c}) => `<tr><td><input type="checkbox" data-sel="${esc(j.id)}" aria-label="Seleziona ${esc(j.id)}" ${st.bSel.includes(j.id)?'checked':''}></td><td><span class="mono">${esc(j.id)}</span></td><td>${esc(cliente(j).nome)}</td><td><span class="pill ${pillCls(j.stato)}">${STATI[j.stato]}</span></td><td>${ctrlPill(j)}</td><td class="n">${hm(c.min)}</td><td class="n">${chf(c.macTot)}</td><td class="n">${chf(c.tras)}</td><td class="n">${chf(c.disc)}</td><td class="n">${c.sconto ? '− '+chf(c.sconto) : chf(0)}</td><td class="n"><b>${chf(c.tot)}</b></td><td class="n"><button class="btn sm" data-act="boll" data-id="${esc(j.id)}">Apri</button></td></tr>`).join('') || `<tr><td colspan="12" class="muted">${role()==='amministrazione' ? 'Nessun bollettino approvato in questo periodo.' : (st.bFiltro==='controllo' ? 'Nessun bollettino da controllare in questo periodo.' : 'Nessun lavoro con ore registrate in questo periodo.')}</td></tr>`}</tbody>
+    ${rows.length?`<tfoot><tr><td colspan="5">Totale periodo</td><td class="n">${hm(tot.min)}</td><td class="n">${chf(tot.mac)}</td><td class="n">${chf(tot.tr)}</td><td class="n">${chf(tot.di)}</td><td class="n">${tot.sc ? '− '+chf(tot.sc) : chf(0)}</td><td class="n">${chf(tot.tot)}</td><td></td></tr></tfoot>`:''}
   </table></div>
   <p class="hint">Spunta i bollettini e scegli il formato: uno solo si scarica come file, più di uno in un unico ZIP. Ogni bollettino si può anche aprire, stampare o scaricare singolarmente.</p>`;
 }
@@ -695,9 +701,9 @@ function verificaOre(j){
 function extraBox(j){
   const admin = role()==='admin', d = j.disc || {};
   const puoQta = !j.fatt && (admin || (j.ops.includes(st.uid) && lavoroAperto(j)));
-  const info = [admin ? `Trasferta: ${TRASF_LABEL[trasfTipo(j)].toLowerCase()}${j.trasf?'':' (predefinita)'}` : '', d.qta ? `Discarica: ${d.qta} ${unitaNome(d.unita)}` : ''].filter(Boolean).join(' · ');
+  const info = [admin ? `Trasferta: ${TRASF_LABEL[trasfTipo(j)].toLowerCase()}${j.trasf?'':' (predefinita)'}` : '', d.qta ? `Discarica: ${d.qta} ${unitaNome(d.unita)}` : '', admin && j.sconto ? scontoLabel(j) : ''].filter(Boolean).join(' · ');
   if(!puoQta) return info ? `<p class="muted" style="margin:0">${info}</p>` : '';
-  return `<details class="corr"${admin?'':''}><summary>${admin ? 'Trasferta e tassa discarica' : 'Discarica'}${info?` <span class="muted" style="font-weight:400">· ${info}</span>`:''}</summary>
+  return `<details class="corr"${admin?'':''}><summary>${admin ? 'Trasferta, tassa discarica e sconto' : 'Discarica'}${info?` <span class="muted" style="font-weight:400">· ${info}</span>`:''}</summary>
   <form id="extraform" class="corr-form">
     ${admin ? `<div class="field"><label for="xf-trasf">Trasferta di questo lavoro</label><select id="xf-trasf"><option value="" ${!j.trasf?'selected':''}>Predefinita (${TRASF_LABEL[S.trasf.tipo].toLowerCase()})</option>${Object.entries(TRASF_LABEL).map(([k,l])=>`<option value="${k}" ${j.trasf===k?'selected':''}>${l}</option>`).join('')}</select></div>` : ''}
     <div class="row">
@@ -705,6 +711,11 @@ function extraBox(j){
       <div class="field" style="flex:0 0 90px"><label for="xf-unita">Unità</label><select id="xf-unita"><option value="m3" ${d.unita!=='kg'?'selected':''}>m³</option><option value="kg" ${d.unita==='kg'?'selected':''}>kg</option></select></div>
       ${admin ? `<div class="field" style="flex:1 1 140px"><label for="xf-chf">Tassa discarica CHF (una tantum)</label><input id="xf-chf" type="number" min="0" step="0.05" value="${d.chf || ''}"></div>` : ''}
     </div>
+    ${admin ? `<div class="row">
+      <div class="field" style="flex:0 0 170px"><label for="xf-stipo">Sconto</label><select id="xf-stipo"><option value="" ${!j.sconto?'selected':''}>Nessuno</option><option value="pct" ${j.sconto?.tipo==='pct'?'selected':''}>Percentuale %</option><option value="chf" ${j.sconto?.tipo==='chf'?'selected':''}>Una tantum CHF</option></select></div>
+      <div class="field" style="flex:1 1 100px"><label for="xf-sval">Valore</label><input id="xf-sval" type="number" min="0" step="0.05" value="${j.sconto?.val ?? ''}"></div>
+      <div class="field" style="flex:2 1 180px"><label for="xf-smot">Motivo (facoltativo, compare sul bollettino)</label><input id="xf-smot" type="text" value="${esc(j.sconto?.motivo || '')}" placeholder="Es. cliente fisso"></div>
+    </div>` : ''}
     <div><button class="btn" type="submit">Salva</button></div>
   </form></details>`;
 }
@@ -895,6 +906,7 @@ function drawerJob(j){
     ${c.macL.map(m=>`<tr><td>${esc(m.nome)} (${hm(m.min)} h × ${chf(m.costo)})</td><td class="n">${chf(m.imp)}</td></tr>`).join('')}
     ${c.tras?`<tr><td>${c.tTipo==='km' ? `Trasferta (${c.km} km × ${chf(S.trasf.km)})` : `Trasferta forfait (${c.giorniTr} × ${chf(S.trasf.forfait)})`}</td><td class="n">${chf(c.tras)}</td></tr>`:''}
     ${c.disc?`<tr><td>Tassa discarica${j.disc?.qta?` (${j.disc.qta} ${unitaNome(j.disc.unita)})`:''}</td><td class="n">${chf(c.disc)}</td></tr>`:''}
+    ${c.sconto?`<tr><td>Subtotale</td><td class="n">${chf(c.sub)}</td></tr><tr><td>${esc(scontoLabel(j))}</td><td class="n">− ${chf(c.sconto)}</td></tr>`:''}
     </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
     <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Verifica ore e bollettino</button></div></section>`:''}
   ${!admin && j.ops.includes(st.uid) && !lavoroAperto(j) ? `<div class="warnbox">Lavoro ${j.appr?'approvato':'completato'}: ore, macchinari e trasferta li può modificare solo l'amministratore.</div>` : ''}
@@ -1025,7 +1037,8 @@ function datiBollettino(j){
     ...(c.tras ? [c.tTipo==='km'
       ? ['Trasferta', `${c.km} km`, `${chf(S.trasf.km)}/km`, chf(c.tras)]
       : ['Trasferta forfait', `${c.giorniTr} ${c.giorniTr===1 ? 'giornata' : 'giornate'}`, chf(S.trasf.forfait), chf(c.tras)]] : []),
-    ...(c.disc ? [['Tassa discarica (una tantum)', j.disc?.qta ? `${j.disc.qta} ${unitaNome(j.disc.unita)}` : '–', '–', chf(c.disc)]] : [])
+    ...(c.disc ? [['Tassa discarica (una tantum)', j.disc?.qta ? `${j.disc.qta} ${unitaNome(j.disc.unita)}` : '–', '–', chf(c.disc)]] : []),
+    ...(c.sconto ? [['Subtotale', '', '', chf(c.sub)], [scontoLabel(j), '', '', `− ${chf(c.sconto)}`]] : [])
   ];
   return {
     j, cl, giornate, voci, totale: chf(c.tot),
@@ -1084,7 +1097,7 @@ async function libPdf(){ await carica('jspdf'); await carica('autotable'); retur
 async function libZip(){ await carica('jszip'); return window.JSZip; }
 const nomeFile = (j, ext) => `Bollettino ${j.id}.${ext}`;
 // Il font standard del PDF copre l'alfabeto latino ma non trattini lunghi e simili
-const pdfTxt = s => String(s).replace(/[–—]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/³/g, '3');
+const pdfTxt = s => String(s).replace(/[–—]/g, '-').replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/³/g, '3').replace(/−/g, '-');
 
 async function pdfBollettino(j){
   const jsPDF = await libPdf(), b = datiBollettino(j), cl = b.cl;
@@ -1246,7 +1259,8 @@ function righeFattura(f){
       ...(c.tras ? [c.tTipo==='km'
         ? ['Trasferta', `${c.km} km`, chf(S.trasf.km), chf(c.tras)]
         : ['Trasferta forfait', `${c.giorniTr} g`, chf(S.trasf.forfait), chf(c.tras)]] : []),
-      ...(c.disc ? [['Tassa discarica', j.disc?.qta ? `${j.disc.qta} ${unitaNome(j.disc.unita)}` : '1', '', chf(c.disc)]] : [])
+      ...(c.disc ? [['Tassa discarica', j.disc?.qta ? `${j.disc.qta} ${unitaNome(j.disc.unita)}` : '1', '', chf(c.disc)]] : []),
+      ...(c.sconto ? [[scontoLabel(j), '', '', `− ${chf(c.sconto)}`]] : [])
     ];
     return {titolo: `${j.note} · ${days.length>1 ? `${fmtD(j.start)} – ${fmtD(j.end)}` : fmtD(j.start)} · bollettino ${j.id}`, righe, tot: c.tot};
   });
@@ -1397,8 +1411,9 @@ function drawerFatt(f){
     <form id="frif" class="row"><div class="field"><label for="fr-rif">Riferimento contabile</label><input id="fr-rif" type="text" value="${esc(f.rif || '')}" placeholder="Es. numero di registrazione in contabilità" ${chiusa?'disabled':''}></div><button class="btn" type="submit" ${chiusa?'disabled':''}>Salva</button></form>
     ${f.stato==='inviata' ? `<form id="fpag" class="row"><div class="field"><label for="fp-data">Pagata il</label><input id="fp-data" type="date" value="${TODAY}" required></div><button class="btn" type="submit">Segna pagata</button></form>` : ''}
     ${f.stato==='pagata' ? `<p style="margin:0">Pagata il <b>${fmtD(f.pagata)}</b></p>` : ''}
+    ${f.stato==='annullata' && f.motivo ? `<p style="margin:0">Annullata: ${esc(f.motivo)}</p>` : ''}
     ${!chiusa && f.stato!=='pagata' ? (st.drawer.annulla
-      ? `<div class="warnbox">Annullare la fattura ${esc(f.num)}? I bollettini tornano "da fatturare"; il numero resta usato.</div><div class="row"><button class="btn danger" data-act="fannullaok" data-n="${esc(f.num)}">Annulla fattura</button><button class="btn" data-act="fannullano">Indietro</button></div>`
+      ? `<div class="warnbox">Annullare la fattura ${esc(f.num)}? I bollettini tornano "da fatturare"; il numero resta usato.</div><div class="field"><label for="fa-motivo">Motivo dell'annullamento (obbligatorio)</label><input id="fa-motivo" type="text" placeholder="Es. importo errato, rifatta con 2026-0005"></div><div class="row"><button class="btn danger" data-act="fannullaok" data-n="${esc(f.num)}">Annulla fattura</button><button class="btn" data-act="fannullano">Indietro</button></div>`
       : `<div><button class="btn sm danger-text" data-act="fannulla">Annulla fattura</button></div>`) : ''}
   </section>
   ${fatturaHtml(f)}`;
@@ -1427,6 +1442,8 @@ function seedFatture(){
   const a = prendi();
   if(a){ const f = creaFattura(a[0].cog, a.map(j => j.id)); f.data = '2026-11-20'; f.scad = addDays(f.data, 30); f.stato = 'pagata'; f.invio = {il:'2026-11-20', modo:'Posta'}; f.rif = 'ES-1001'; f.pagata = '2026-11-30'; }
   const b = prendi();
+  if(b) b[0].sconto = {tipo:'pct', val:10, motivo:'cliente fisso'};
+  const altro = appr.find(x => !usati.includes(x.cog) && x.regs.length); if(altro) altro.sconto = {tipo:'chf', val:50, motivo:'accordo telefonico'};
   if(b){ const f = creaFattura(b[0].cog, b.map(j => j.id)); f.data = '2026-11-27'; f.scad = addDays(f.data, 30); f.stato = 'inviata'; f.invio = {il:'2026-11-27', modo:'E-mail'}; f.rif = 'ES-1002'; }
 }
 
@@ -1533,7 +1550,8 @@ document.addEventListener('click', e => {
     case 'fannullano': st.drawer.annulla = false; renderDrawer(); break;
     case 'fannullaok': {
       const f = findFatt(a.dataset.n); if(!f) break;
-      f.stato = 'annullata'; f.bolls.forEach(id => { const j = findJob(id); if(j && j.fatt===f.num) delete j.fatt; });
+      const mot = document.getElementById('fa-motivo')?.value.trim(); if(!mot){ toast('Indica il motivo dell\'annullamento'); break; }
+      f.stato = 'annullata'; f.motivo = mot; f.bolls.forEach(id => { const j = findJob(id); if(j && j.fatt===f.num) delete j.fatt; });
       st.drawer.annulla = false; save(); render(); toast(`Fattura ${f.num} annullata: i bollettini tornano da fatturare`); break; }
     case 'bnav':
       if(st.bMode==='mese'){ st.bm += +a.dataset.d; if(st.bm<0){st.bm=11;st.by--;} if(st.bm>11){st.bm=0;st.by++;} }
@@ -1546,8 +1564,8 @@ document.addEventListener('click', e => {
     case 'del': { const id = a.dataset.id; S.jobs = S.jobs.filter(j => j.id !== id); st.drawer = null; save(); render(); toast(`Lavoro ${id} eliminato`); break; }
     case 'rnav': if(st.rMode==='anno'){ st.ry += +a.dataset.d; render(); break; } st.rm += +a.dataset.d; if(st.rm<0){st.rm=11;st.ry--;} if(st.rm>11){st.rm=0;st.ry++;} render(); break;
     case 'csv-b': {
-      const lines = ['ID;Cliente;Inizio;Fine;Stato;Approvato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Discarica CHF;Totale CHF'];
-      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], j.appr ? fmtD(j.appr) : '', hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.disc.toFixed(2), c.tot.toFixed(2)].join(';'));
+      const lines = ['ID;Cliente;Inizio;Fine;Stato;Approvato;Ore;Lavoro CHF;Macchinari CHF;Trasferta CHF;Discarica CHF;Sconto CHF;Totale CHF'];
+      for(const {j,c} of bollRows()) lines.push([j.id, cliente(j).nome, fmtD(j.start), fmtD(j.end), STATI[j.stato], j.appr ? fmtD(j.appr) : '', hm(c.min), c.lav.toFixed(2), c.macTot.toFixed(2), c.tras.toFixed(2), c.disc.toFixed(2), c.sconto.toFixed(2), c.tot.toFixed(2)].join(';'));
       copyText('Bollettini · CSV', lines.join('\n')); break; }
     case 'csv-r': {
       if(st.rMode==='anno'){
@@ -1662,6 +1680,9 @@ document.addEventListener('submit', e => {
     if(admin){
       const chfV = parseFloat(f.querySelector('#xf-chf').value); d.chf = isNaN(chfV) || chfV < 0 ? 0 : chfV;
       j.trasf = f.querySelector('#xf-trasf').value || undefined;
+      const sTipo = f.querySelector('#xf-stipo').value, sVal = parseFloat(f.querySelector('#xf-sval').value), sMot = f.querySelector('#xf-smot').value.trim();
+      if(sTipo && (isNaN(sVal) || sVal <= 0 || (sTipo==='pct' && sVal > 100))){ toast(sTipo==='pct' ? 'Sconto: percentuale tra 0 e 100' : 'Sconto: importo non valido'); return; }
+      j.sconto = sTipo ? {tipo: sTipo, val: sVal, motivo: sMot || undefined} : undefined;
     }
     j.disc = d.qta || d.chf ? d : undefined;
     const ritirata = !!j.appr; delete j.appr;

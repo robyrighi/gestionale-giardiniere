@@ -51,3 +51,11 @@ Ogni bollettino si stampa o si scarica in PDF o Word (.docx); selezionandone piu
 ## Identita' visiva
 
 Colori, caratteri (Quicksand, Mulish) e logo ripresi da elgiardinee.ch. Il logo viene letto da `logo.png` nella cartella del sito se presente, altrimenti dall'indirizzo pubblicato su elgiardinee.ch: per non dipendere da quel sito basta caricare il file `logo.png` nel repository.
+
+## Fatture, sconto e bollettini in attesa
+
+- **Fatture** (amministratore e amministrazione): si creano dai bollettini approvati di uno stesso cliente. Righe e importi vengono copiati nella fattura (`fatture`, `fatture_bollettini`), con IVA e totale. Il destinatario e' posizionato per la busta C5 con finestra a destra. Stati: da inviare, inviata (data e modo), pagata, annullata (con motivo). Il riferimento contabile lo inserisce chi fattura. Un bollettino fatturato e' bloccato finche' la fattura non viene annullata, e il numero di una fattura annullata non viene riutilizzato.
+- **Impostazioni** in `impostazioni_fattura` (una riga): IBAN, banca, numero IVA, aliquota, termine di pagamento, numerazione, posizione dell'indirizzo e testi. Ora ci sono valori di ESEMPIO, da cambiare con un `update`: la struttura delle tabelle resta la stessa.
+- **Sconto**: l'amministratore puo' mettere sul bollettino uno sconto in percentuale o un importo una tantum, calcolato sul totale finale (`lavori_costi_extra.sconto_*`). Compare sul bollettino e nella fattura.
+- **In attesa di approvazione**: nella pagina Bollettini un riquadro elenca i bollettini non approvati fuori dal periodo selezionato (prima o dopo). L'amministrazione li puo' vedere in sola lettura, ma non scaricarli ne' fatturarli.
+- La QR-fattura vera (codice QR) si aggiunge quando c'e' l'IBAN o QR-IBAN reale.

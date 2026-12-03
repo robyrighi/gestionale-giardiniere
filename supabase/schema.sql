@@ -1243,6 +1243,499 @@ left join mac m on m.lavoro_id = b.id
 left join public.lavori_costi_extra x on x.lavoro_id = b.id;
 
 -- ---------------------------------------------------------------------
+-- 18. Fatture
+--     Generate dall'amministrazione (o dall'amministratore) partendo dai
+--     bollettini approvati. Importi e righe sono copiati nella fattura al
+--     momento della creazione: cambiare le tariffe dopo non cambia le fatture.
+--     Un bollettino fatturato e' bloccato (ore, macchinari, trasferta,
+--     discarica, stato, approvazione) finche' la fattura non viene annullata.
+--     Il numero di una fattura annullata non viene riutilizzato.
+--     I valori di esempio si cambiano con UPDATE: le tabelle restano uguali.
+-- ---------------------------------------------------------------------
+
+-- 18a. Indirizzo di fatturazione del cliente (facoltativo: se vuoto si usa l'indirizzo)
+alter table public.clienti
+  add column fatt_nome     text,          -- es. "Fam. Bianchi" o ragione sociale
+  add column fatt_via      text,
+  add column fatt_npa      text,
+  add column fatt_localita text,
+  add column fatt_paese    text not null default 'CH',
+  add column email         text;
+
+-- 18b. Impostazioni della fatturazione: una sola riga
+create table public.impostazioni_fattura (
+  id                  boolean primary key default true check (id),
+  ditta_nome          text not null default 'El Giardinee SA',
+  ditta_via           text not null default 'Piaza de la Stazion 16',
+  ditta_npa           text not null default '6557',
+  ditta_localita      text not null default 'Cama',
+  ditta_paese         text not null default 'CH',
+  iban                text not null default 'CH00 0000 0000 0000 0000 0 (ESEMPIO)',  -- IBAN o QR-IBAN
+  qr_iban             boolean not null default false,       -- true se l'IBAN e' un QR-IBAN (riferimento QR)
+  banca               text not null default 'Banca di esempio',
+  numero_iva          text not null default 'CHE-000.000.000 IVA (ESEMPIO)',
+  aliquota_iva        numeric(5,2) not null default 8.1 check (aliquota_iva >= 0),
+  giorni_pagamento    int not null default 30 check (giorni_pagamento >= 0),
+  prefisso_numero     text not null default '2026-',
+  prossimo_numero     int not null default 1 check (prossimo_numero >= 1),
+  cifre_numero        int not null default 4 check (cifre_numero between 1 and 8),
+  indirizzo_x_mm      numeric(5,1) not null default 118,    -- busta C5 finestra a destra: da confermare con stampa di prova
+  indirizzo_y_mm      numeric(5,1) not null default 55,
+  testo_introduzione  text not null default 'Per i lavori eseguiti, come da bollettini allegati:',
+  testo_pagamento     text not null default 'Pagabile entro {giorni} giorni netti. Grazie per la fiducia.',
+  aggiornato_il       timestamptz not null default now()
+);
+insert into public.impostazioni_fattura default values;
+
+-- 18c. Fatture
+create table public.fatture (
+  id                     bigint generated always as identity primary key,
+  numero                 text not null unique,                 -- es. 2026-0001
+  cliente_id             bigint not null references public.clienti(id),
+  data_fattura           date not null default current_date,
+  scadenza               date not null,
+  -- destinatario copiato alla creazione (la fattura non cambia se cambia il cliente)
+  dest_nome              text not null,
+  dest_via               text not null default '',
+  dest_npa               text not null default '',
+  dest_localita          text not null default '',
+  dest_paese             text not null default 'CH',
+  aliquota_iva           numeric(5,2) not null,
+  totale_netto           numeric(10,2) not null,
+  importo_iva            numeric(10,2) not null,
+  totale                 numeric(10,2) not null,
+  riferimento_pagamento  text,                                 -- riferimento QR/SCOR, per la QR-fattura
+  stato                  text not null default 'emessa' check (stato in ('emessa', 'inviata', 'pagata', 'annullata')),
+  inviata_il             date,
+  modo_invio             text check (modo_invio in ('Posta', 'E-mail', 'Consegnata a mano')),
+  rif_contabile          text,                                 -- numero di registrazione in contabilita'
+  pagata_il              date,
+  annullata_il           timestamptz,
+  motivo_annullamento    text,
+  note                   text,
+  creata_da              uuid references public.profili(id) default auth.uid(),
+  created_at             timestamptz not null default now(),
+  check (scadenza >= data_fattura),
+  check (stato <> 'inviata' or inviata_il is not null),
+  check (stato <> 'pagata'  or pagata_il  is not null),
+  check (stato <> 'annullata' or annullata_il is not null)
+);
+create index fatture_cliente_idx on public.fatture (cliente_id);
+create index fatture_data_idx on public.fatture (data_fattura);
+
+-- 18d. Bollettini compresi nella fattura, con le righe copiate
+create table public.fatture_bollettini (
+  fattura_id  bigint not null references public.fatture(id) on delete cascade,
+  lavoro_id   text   not null references public.lavori(id) on delete restrict on update cascade,
+  ordine      int    not null default 1,
+  titolo      text   not null,                 -- descrizione, date e ID del bollettino
+  righe       jsonb  not null default '[]',    -- [{descrizione, quantita, prezzo, importo}]
+  importo     numeric(10,2) not null,
+  attiva      boolean not null default true,   -- false quando la fattura viene annullata
+  primary key (fattura_id, lavoro_id)
+);
+create unique index fatture_bollettini_una_attiva on public.fatture_bollettini (lavoro_id) where attiva;
+create index fatture_bollettini_lavoro_idx on public.fatture_bollettini (lavoro_id);
+
+-- 18e. Permessi: lettura per admin e amministrazione; scrittura solo tramite le funzioni
+alter table public.impostazioni_fattura enable row level security;
+alter table public.fatture enable row level security;
+alter table public.fatture_bollettini enable row level security;
+create policy impfatt_sel on public.impostazioni_fattura for select to authenticated using (public.fn_staff());
+create policy impfatt_adm on public.impostazioni_fattura for update to authenticated using (public.fn_admin()) with check (public.fn_admin());
+create policy fatture_sel on public.fatture for select to authenticated using (public.fn_staff());
+create policy fattbol_sel on public.fatture_bollettini for select to authenticated using (public.fn_staff());
+
+-- 18f. Il bollettino e' fatturato?
+create or replace function public.fn_lavoro_fatturato(p_lavoro_id text)
+returns boolean language sql stable security definer set search_path = public
+as $$ select exists (select 1 from public.fatture_bollettini where lavoro_id = p_lavoro_id and attiva) $$;
+
+-- 18g. Crea la fattura da uno o piu' bollettini approvati dello stesso cliente
+create or replace function public.crea_fattura(p_lavori text[], p_data date default current_date, p_note text default null)
+returns text language plpgsql security definer set search_path = public
+as $$
+declare
+  imp public.impostazioni_fattura;
+  cl  public.clienti;
+  v_cliente bigint; v_num text; v_id bigint; v_netto numeric(10,2); v_iva numeric(10,2);
+  b record; v_ord int := 0; v_righe jsonb;
+begin
+  if not public.fn_staff() then raise exception 'Solo amministratore e amministrazione possono creare fatture'; end if;
+  if coalesce(array_length(p_lavori, 1), 0) = 0 then raise exception 'Nessun bollettino selezionato'; end if;
+  if (select count(*) from public.lavori where id = any(p_lavori)) <> (select count(distinct x) from unnest(p_lavori) x) then
+    raise exception 'Bollettino inesistente';
+  end if;
+  if exists (select 1 from public.lavori where id = any(p_lavori) and approvato_il is null) then
+    raise exception 'Si possono fatturare solo bollettini approvati';
+  end if;
+  if exists (select 1 from public.fatture_bollettini where lavoro_id = any(p_lavori) and attiva) then
+    raise exception 'Uno dei bollettini e'' gia'' fatturato';
+  end if;
+  select min(cliente_id) into v_cliente from public.lavori where id = any(p_lavori);
+  if exists (select 1 from public.lavori where id = any(p_lavori) and cliente_id <> v_cliente) then
+    raise exception 'I bollettini di una fattura devono essere dello stesso cliente';
+  end if;
+
+  select * into imp from public.impostazioni_fattura where id for update;   -- numerazione senza doppioni
+  select * into cl from public.clienti where id = v_cliente;
+  v_num := imp.prefisso_numero || lpad(imp.prossimo_numero::text, imp.cifre_numero, '0');
+  update public.impostazioni_fattura set prossimo_numero = prossimo_numero + 1 where id;
+
+  insert into public.fatture (numero, cliente_id, data_fattura, scadenza, dest_nome, dest_via, dest_npa, dest_localita, dest_paese,
+                              aliquota_iva, totale_netto, importo_iva, totale, note)
+  values (v_num, v_cliente, p_data, p_data + imp.giorni_pagamento,
+          coalesce(nullif(cl.fatt_nome, ''), trim(coalesce(cl.nome, '') || ' ' || coalesce(cl.cognome, ''))),
+          coalesce(nullif(cl.fatt_via, ''), coalesce(cl.indirizzo, '')), coalesce(cl.fatt_npa, ''), coalesce(cl.fatt_localita, ''), cl.fatt_paese,
+          imp.aliquota_iva, 0, 0, 0, p_note)
+  returning id into v_id;
+
+  for b in select * from public.v_bollettini where id = any(p_lavori) order by data_inizio, id loop
+    v_ord := v_ord + 1;
+    select coalesce(jsonb_agg(r order by o, o2), '[]') into v_righe from (
+      select 1 as o, q.ordine as o2, jsonb_build_object('descrizione', q.qualifica || case when q.persone > 1 then ' (' || q.persone || ' persone)' else '' end,
+             'quantita', round(q.minuti / 60.0, 2), 'unita', 'h',
+             'prezzo', case when q.minuti > 0 then round(q.importo / (q.minuti / 60.0), 2) end, 'importo', q.importo) as r
+        from public.v_bollettino_qualifiche q where q.lavoro_id = b.id
+      union all
+      select 2, m.id::int, jsonb_build_object('descrizione', m.nome, 'quantita', round(sum(u.minuti) / 60.0, 2), 'unita', 'h',
+             'prezzo', max(uc.tariffa_oraria), 'importo', (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2))
+        from public.uso_macchinari u
+        join public.registrazioni rg on rg.id = u.registrazione_id
+        join public.macchinari m on m.id = u.macchinario_id
+        left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+       where rg.lavoro_id = b.id group by m.id, m.nome
+      union all
+      select 3, 0, jsonb_build_object('descrizione', case b.trasferta_modalita when 'forfait' then 'Trasferta forfait' else 'Trasferta' end,
+             'quantita', case b.trasferta_modalita when 'forfait' then b.giornate_trasferta else b.km end,
+             'unita', case b.trasferta_modalita when 'forfait' then 'g' else 'km' end, 'importo', b.importo_trasferta)
+       where b.importo_trasferta > 0
+      union all
+      select 4, 0, jsonb_build_object('descrizione', 'Tassa discarica', 'quantita', b.discarica_quantita, 'unita', b.discarica_unita, 'importo', b.importo_discarica)
+       where b.importo_discarica > 0
+    ) t(o, o2, r);
+
+    insert into public.fatture_bollettini (fattura_id, lavoro_id, ordine, titolo, righe, importo)
+    values (v_id, b.id, v_ord,
+            b.descrizione || ' · ' || to_char(b.data_inizio, 'DD.MM.YYYY')
+              || case when b.data_fine > b.data_inizio then ' – ' || to_char(b.data_fine, 'DD.MM.YYYY') else '' end
+              || ' · bollettino ' || b.id,
+            v_righe, b.totale);
+  end loop;
+
+  select sum(importo) into v_netto from public.fatture_bollettini where fattura_id = v_id;
+  v_iva := round(v_netto * imp.aliquota_iva / 100 * 20) / 20;
+  update public.fatture set totale_netto = v_netto, importo_iva = v_iva, totale = v_netto + v_iva where id = v_id;
+  return v_num;
+end;
+$$;
+
+-- 18h. Invio, riferimento contabile, pagamento, annullamento
+create or replace function public.fattura_inviata(p_numero text, p_data date, p_modo text)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_staff() then raise exception 'Non autorizzato'; end if;
+  update public.fatture set stato = 'inviata', inviata_il = p_data, modo_invio = p_modo
+   where numero = p_numero and stato in ('emessa', 'inviata');
+  if not found then raise exception 'Fattura inesistente, gia'' pagata o annullata'; end if;
+end;
+$$;
+
+create or replace function public.fattura_rif_contabile(p_numero text, p_rif text)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_staff() then raise exception 'Non autorizzato'; end if;
+  update public.fatture set rif_contabile = nullif(trim(p_rif), '') where numero = p_numero and stato <> 'annullata';
+  if not found then raise exception 'Fattura inesistente o annullata'; end if;
+end;
+$$;
+
+create or replace function public.fattura_pagata(p_numero text, p_data date)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_staff() then raise exception 'Non autorizzato'; end if;
+  update public.fatture set stato = 'pagata', pagata_il = p_data where numero = p_numero and stato = 'inviata';
+  if not found then raise exception 'Si possono segnare pagate solo fatture inviate'; end if;
+end;
+$$;
+
+create or replace function public.annulla_fattura(p_numero text, p_motivo text)
+returns void language plpgsql security definer set search_path = public
+as $$
+declare v_id bigint;
+begin
+  if not public.fn_staff() then raise exception 'Non autorizzato'; end if;
+  if coalesce(trim(p_motivo), '') = '' then raise exception 'Indica il motivo dell''annullamento'; end if;
+  update public.fatture set stato = 'annullata', annullata_il = now(), motivo_annullamento = trim(p_motivo)
+   where numero = p_numero and stato in ('emessa', 'inviata')
+  returning id into v_id;
+  if v_id is null then raise exception 'Si possono annullare solo fatture non pagate'; end if;
+  update public.fatture_bollettini set attiva = false where fattura_id = v_id;   -- i bollettini tornano da fatturare
+end;
+$$;
+
+-- 18i. Blocco dei bollettini fatturati
+create or replace function public.trg_blocco_fatturato_reg()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if public.fn_lavoro_fatturato(coalesce(new.lavoro_id, old.lavoro_id))
+     or (tg_op = 'UPDATE' and public.fn_lavoro_fatturato(old.lavoro_id)) then
+    raise exception 'Bollettino gia'' fatturato: annullare prima la fattura';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+create trigger blocco_fatturato_reg before insert or update or delete on public.registrazioni
+for each row execute function public.trg_blocco_fatturato_reg();
+
+create or replace function public.trg_blocco_fatturato_uso()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if exists (select 1 from public.registrazioni r
+              where r.id in (new.registrazione_id, old.registrazione_id) and public.fn_lavoro_fatturato(r.lavoro_id)) then
+    raise exception 'Bollettino gia'' fatturato: annullare prima la fattura';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+create trigger blocco_fatturato_uso before insert or update or delete on public.uso_macchinari
+for each row execute function public.trg_blocco_fatturato_uso();
+
+create or replace function public.trg_blocco_fatturato_lavoro()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if public.fn_lavoro_fatturato(old.id) and
+     (old.stato, old.cliente_id, old.data_inizio, old.data_fine, old.trasferta_tipo, old.discarica_quantita, old.discarica_unita, old.approvato_il)
+     is distinct from
+     (new.stato, new.cliente_id, new.data_inizio, new.data_fine, new.trasferta_tipo, new.discarica_quantita, new.discarica_unita, new.approvato_il) then
+    raise exception 'Bollettino gia'' fatturato: annullare prima la fattura';
+  end if;
+  return new;
+end;
+$$;
+create trigger blocco_fatturato_lavoro before update on public.lavori
+for each row execute function public.trg_blocco_fatturato_lavoro();
+
+create or replace function public.trg_blocco_fatturato_extra()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  if public.fn_lavoro_fatturato(coalesce(new.lavoro_id, old.lavoro_id)) then
+    raise exception 'Bollettino gia'' fatturato: annullare prima la fattura';
+  end if;
+  return coalesce(new, old);
+end;
+$$;
+create trigger blocco_fatturato_extra before insert or update or delete on public.lavori_costi_extra
+for each row execute function public.trg_blocco_fatturato_extra();
+
+-- 18j. L'amministrazione vede (solo in lettura) anche i bollettini non ancora
+--      approvati: completati o con data di fine passata. Non puo' modificarli
+--      (nessuna policy di scrittura) ne' fatturarli (crea_fattura li rifiuta).
+drop policy lavori_sel on public.lavori;
+create policy lavori_sel on public.lavori for select to authenticated using (
+  public.fn_admin()
+  or (public.fn_staff() and (approvato_il is not null or stato = 'completato' or data_fine < current_date))
+  or public.fn_assegnato(id)
+);
+
+-- 18k. Elenco fatture
+create or replace view public.v_fatture with (security_invoker = true) as
+select f.*, c.cognome as cliente_cognome,
+       (select string_agg(fb.lavoro_id, ', ' order by fb.ordine) from public.fatture_bollettini fb where fb.fattura_id = f.id) as bollettini,
+       (f.stato = 'inviata' and f.scadenza < current_date) as scaduta
+from public.fatture f
+join public.clienti c on c.id = f.cliente_id;
+
+-- 18l. Chi puo' chiamare cosa
+revoke execute on function public.trg_blocco_fatturato_reg(), public.trg_blocco_fatturato_uso(),
+  public.trg_blocco_fatturato_lavoro(), public.trg_blocco_fatturato_extra() from public, anon, authenticated;
+revoke execute on function public.crea_fattura(text[], date, text), public.fattura_inviata(text, date, text),
+  public.fattura_rif_contabile(text, text), public.fattura_pagata(text, date), public.annulla_fattura(text, text),
+  public.fn_lavoro_fatturato(text) from public, anon;
+grant execute on function public.crea_fattura(text[], date, text), public.fattura_inviata(text, date, text),
+  public.fattura_rif_contabile(text, text), public.fattura_pagata(text, date), public.annulla_fattura(text, text),
+  public.fn_lavoro_fatturato(text) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 19. Sconto sul bollettino (percentuale o importo una tantum sul totale)
+--     Lo decide l'amministratore; finisce nel bollettino e nella fattura.
+--     v_bollettini.totale e' il totale finale, sconto compreso;
+--     subtotale e importo_sconto mostrano il dettaglio.
+-- ---------------------------------------------------------------------
+alter table public.lavori_costi_extra
+  add column sconto_tipo   text check (sconto_tipo in ('percentuale', 'importo')),
+  add column sconto_valore numeric(10,2) check (sconto_valore > 0),
+  add column sconto_motivo text,
+  add constraint lavori_costi_extra_sconto check ((sconto_tipo is null) = (sconto_valore is null)),
+  add constraint lavori_costi_extra_sconto_pct check (sconto_tipo is distinct from 'percentuale' or sconto_valore <= 100);
+
+create or replace view public.v_bollettini with (security_invoker = true) as
+with ore as (
+  select r.lavoro_id,
+         sum(r.minuti) as minuti, sum(r.km) as km,
+         (round(sum(r.minuti / 60.0 * coalesce(c.tariffa_operaio, 0)) * 20) / 20)::numeric(10,2) as importo_lavoro,
+         (round(sum(r.km * coalesce(c.tariffa_km, 0)) * 20) / 20)::numeric(10,2) as importo_km,
+         count(distinct r.data) filter (where r.trasferta or r.km > 0) as giornate_trasferta,
+         max(coalesce(c.tariffa_forfait, 0)) as tariffa_forfait
+  from public.registrazioni r
+  left join public.registrazioni_costi c on c.registrazione_id = r.id
+  group by r.lavoro_id
+),
+mac as (
+  select r.lavoro_id,
+         (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2) as importo_macchinari
+  from public.uso_macchinari u
+  join public.registrazioni r on r.id = u.registrazione_id
+  left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+  group by r.lavoro_id
+),
+base as (
+  select l.*, cl.nome as cliente, cl.indirizzo, cl.telefono,
+         coalesce(l.trasferta_tipo,
+           case (select valore from public.impostazioni where chiave = 'trasferta_tipo_predefinito')
+             when 2 then 'forfait' when 0 then 'nessuna' else 'km' end) as trasferta_modalita
+  from public.lavori l
+  join public.clienti cl on cl.id = l.cliente_id
+),
+calc as (
+  select b.*, o.minuti as o_minuti, o.km as o_km, o.giornate_trasferta as o_giornate,
+         coalesce(o.importo_lavoro, 0)::numeric(10,2) as i_lavoro,
+         coalesce(m.importo_macchinari, 0)::numeric(10,2) as i_macchinari,
+         (case b.trasferta_modalita
+            when 'km' then coalesce(o.importo_km, 0)
+            when 'forfait' then coalesce(o.giornate_trasferta, 0) * coalesce(o.tariffa_forfait, 0)
+            else 0 end)::numeric(10,2) as i_trasferta,
+         coalesce(x.discarica_chf, 0)::numeric(10,2) as i_discarica,
+         x.sconto_tipo, x.sconto_valore, x.sconto_motivo
+  from base b
+  left join ore o on o.lavoro_id = b.id
+  left join mac m on m.lavoro_id = b.id
+  left join public.lavori_costi_extra x on x.lavoro_id = b.id
+),
+tot as (
+  select c.*, (c.i_lavoro + c.i_macchinari + c.i_trasferta + c.i_discarica)::numeric(10,2) as subtot
+  from calc c
+),
+sc as (
+  select t.*, (case t.sconto_tipo
+                 when 'percentuale' then round(t.subtot * t.sconto_valore / 100 * 20) / 20
+                 when 'importo' then least(t.sconto_valore, t.subtot)
+                 else 0 end)::numeric(10,2) as i_sconto
+  from tot t
+)
+select s.id, s.data_inizio, s.data_fine, s.stato, s.descrizione,
+       s.cliente, s.indirizzo, s.telefono,
+       coalesce(s.o_minuti, 0)::int as minuti,
+       coalesce(s.o_km, 0) as km,
+       s.trasferta_modalita,
+       coalesce(s.o_giornate, 0)::int as giornate_trasferta,
+       s.i_lavoro as importo_lavoro,
+       s.i_macchinari as importo_macchinari,
+       s.i_trasferta as importo_trasferta,
+       s.discarica_quantita, s.discarica_unita,
+       s.i_discarica as importo_discarica,
+       (s.subtot - s.i_sconto)::numeric(10,2) as totale,          -- totale finale, sconto compreso
+       s.approvato_il, s.approvato_da,
+       s.subtot as subtotale,                                      -- prima dello sconto
+       s.sconto_tipo, s.sconto_valore, s.sconto_motivo,
+       s.i_sconto as importo_sconto
+from sc s;
+
+-- crea_fattura: aggiunge la riga dello sconto in fondo al blocco del bollettino
+create or replace function public.crea_fattura(p_lavori text[], p_data date default current_date, p_note text default null)
+returns text language plpgsql security definer set search_path = public
+as $$
+declare
+  imp public.impostazioni_fattura;
+  cl  public.clienti;
+  v_cliente bigint; v_num text; v_id bigint; v_netto numeric(10,2); v_iva numeric(10,2);
+  b record; v_ord int := 0; v_righe jsonb;
+begin
+  if not public.fn_staff() then raise exception 'Solo amministratore e amministrazione possono creare fatture'; end if;
+  if coalesce(array_length(p_lavori, 1), 0) = 0 then raise exception 'Nessun bollettino selezionato'; end if;
+  if (select count(*) from public.lavori where id = any(p_lavori)) <> (select count(distinct x) from unnest(p_lavori) x) then
+    raise exception 'Bollettino inesistente';
+  end if;
+  if exists (select 1 from public.lavori where id = any(p_lavori) and approvato_il is null) then
+    raise exception 'Si possono fatturare solo bollettini approvati';
+  end if;
+  if exists (select 1 from public.fatture_bollettini where lavoro_id = any(p_lavori) and attiva) then
+    raise exception 'Uno dei bollettini e'' gia'' fatturato';
+  end if;
+  select min(cliente_id) into v_cliente from public.lavori where id = any(p_lavori);
+  if exists (select 1 from public.lavori where id = any(p_lavori) and cliente_id <> v_cliente) then
+    raise exception 'I bollettini di una fattura devono essere dello stesso cliente';
+  end if;
+
+  select * into imp from public.impostazioni_fattura where id for update;
+  select * into cl from public.clienti where id = v_cliente;
+  v_num := imp.prefisso_numero || lpad(imp.prossimo_numero::text, imp.cifre_numero, '0');
+  update public.impostazioni_fattura set prossimo_numero = prossimo_numero + 1 where id;
+
+  insert into public.fatture (numero, cliente_id, data_fattura, scadenza, dest_nome, dest_via, dest_npa, dest_localita, dest_paese,
+                              aliquota_iva, totale_netto, importo_iva, totale, note)
+  values (v_num, v_cliente, p_data, p_data + imp.giorni_pagamento,
+          coalesce(nullif(cl.fatt_nome, ''), trim(coalesce(cl.nome, '') || ' ' || coalesce(cl.cognome, ''))),
+          coalesce(nullif(cl.fatt_via, ''), coalesce(cl.indirizzo, '')), coalesce(cl.fatt_npa, ''), coalesce(cl.fatt_localita, ''), cl.fatt_paese,
+          imp.aliquota_iva, 0, 0, 0, p_note)
+  returning id into v_id;
+
+  for b in select * from public.v_bollettini where id = any(p_lavori) order by data_inizio, id loop
+    v_ord := v_ord + 1;
+    select coalesce(jsonb_agg(r order by o, o2), '[]') into v_righe from (
+      select 1 as o, q.ordine::int as o2, jsonb_build_object('descrizione', q.qualifica || case when q.persone > 1 then ' (' || q.persone || ' persone)' else '' end,
+             'quantita', round(q.minuti / 60.0, 2), 'unita', 'h',
+             'prezzo', case when q.minuti > 0 then round(q.importo / (q.minuti / 60.0), 2) end, 'importo', q.importo) as r
+        from public.v_bollettino_qualifiche q where q.lavoro_id = b.id
+      union all
+      select 2, m.id::int, jsonb_build_object('descrizione', m.nome, 'quantita', round(sum(u.minuti) / 60.0, 2), 'unita', 'h',
+             'prezzo', max(uc.tariffa_oraria), 'importo', (round(sum(u.minuti / 60.0 * coalesce(uc.tariffa_oraria, 0)) * 20) / 20)::numeric(10,2))
+        from public.uso_macchinari u
+        join public.registrazioni rg on rg.id = u.registrazione_id
+        join public.macchinari m on m.id = u.macchinario_id
+        left join public.uso_macchinari_costi uc on uc.uso_id = u.id
+       where rg.lavoro_id = b.id group by m.id, m.nome
+      union all
+      select 3, 0, jsonb_build_object('descrizione', case b.trasferta_modalita when 'forfait' then 'Trasferta forfait' else 'Trasferta' end,
+             'quantita', case b.trasferta_modalita when 'forfait' then b.giornate_trasferta else b.km end,
+             'unita', case b.trasferta_modalita when 'forfait' then 'g' else 'km' end, 'importo', b.importo_trasferta)
+       where b.importo_trasferta > 0
+      union all
+      select 4, 0, jsonb_build_object('descrizione', 'Tassa discarica', 'quantita', b.discarica_quantita, 'unita', b.discarica_unita, 'importo', b.importo_discarica)
+       where b.importo_discarica > 0
+      union all
+      select 5, 0, jsonb_build_object('descrizione', 'Sconto'
+               || case when b.sconto_tipo = 'percentuale' then ' ' || trim(to_char(b.sconto_valore, 'FM990.##')) || '%' else '' end
+               || coalesce(' (' || nullif(trim(b.sconto_motivo), '') || ')', ''),
+             'importo', -b.importo_sconto, 'sconto', true)
+       where b.importo_sconto > 0
+    ) t(o, o2, r);
+
+    insert into public.fatture_bollettini (fattura_id, lavoro_id, ordine, titolo, righe, importo)
+    values (v_id, b.id, v_ord,
+            b.descrizione || ' · ' || to_char(b.data_inizio, 'DD.MM.YYYY')
+              || case when b.data_fine > b.data_inizio then ' – ' || to_char(b.data_fine, 'DD.MM.YYYY') else '' end
+              || ' · bollettino ' || b.id,
+            v_righe, b.totale);
+  end loop;
+
+  select sum(importo) into v_netto from public.fatture_bollettini where fattura_id = v_id;
+  v_iva := round(v_netto * imp.aliquota_iva / 100 * 20) / 20;
+  update public.fatture set totale_netto = v_netto, importo_iva = v_iva, totale = v_netto + v_iva where id = v_id;
+  return v_num;
+end;
+$$;
+revoke execute on function public.crea_fattura(text[], date, text) from public, anon;
+grant execute on function public.crea_fattura(text[], date, text) to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 17. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
