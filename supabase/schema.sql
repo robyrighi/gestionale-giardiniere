@@ -18,7 +18,8 @@
 --  12. Approvazione dei bollettini
 --  13. Verifica ore e storico modifiche
 --  14. Qualifiche e tempo per persona
---  15. Primo amministratore
+--  15. Correzione/eliminazione ore, luogo timbratura
+--  16. Primo amministratore
 --
 -- Principio: i costi stanno in tabelle separate. L'operaio non ha alcuna
 -- policy di lettura su quelle tabelle, quindi i prezzi non arrivano mai
@@ -1007,7 +1008,41 @@ left join public.registrazioni_costi c on c.registrazione_id = r.id
 group by r.lavoro_id, q.ordine, q.nome;
 
 -- ---------------------------------------------------------------------
--- 15. Primo amministratore (dopo aver creato l'utente in Authentication)
+-- 15. Correzione ed eliminazione delle registrazioni, luogo timbratura
+--     L'operaio corregge ed elimina le proprie ore, il capo quelle della
+--     squadra; chi tocca le ore di un altro deve indicare il motivo
+--     (motivo_modifica). Tutto finisce in registrazioni_storico.
+--     Luogo della timbratura: solo Magazzino o Cantiere (lavoro_id collega il cantiere).
+-- ---------------------------------------------------------------------
+create policy registrazioni_del_op on public.registrazioni for delete to authenticated
+  using (public.fn_assegnato(lavoro_id) and operaio_id = auth.uid());
+create policy registrazioni_del_capo on public.registrazioni for delete to authenticated
+  using (public.fn_capo() and public.fn_assegnato(lavoro_id));
+create policy uso_del_capo on public.uso_macchinari for delete to authenticated using (
+  public.fn_capo() and exists (select 1 from public.registrazioni r where r.id = registrazione_id and public.fn_assegnato(r.lavoro_id))
+);
+
+create or replace function public.trg_registrazioni_motivo_del()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if auth.uid() is distinct from old.operaio_id
+     and current_user not in ('postgres', 'supabase_admin')
+     and coalesce(trim(old.motivo_modifica), '') = '' then
+    raise exception 'Indica il motivo dell''eliminazione' using errcode = '23514';
+  end if;
+  return old;
+end;
+$$;
+create trigger registrazioni_motivo_del before delete on public.registrazioni
+for each row execute function public.trg_registrazioni_motivo_del();
+revoke execute on function public.trg_registrazioni_motivo_del() from public, anon, authenticated;
+
+update public.timbrature set luogo = 'Cantiere' where luogo not in ('Magazzino', 'Cantiere');
+alter table public.timbrature add constraint timbrature_luogo_check check (luogo in ('Magazzino', 'Cantiere'));
+
+-- ---------------------------------------------------------------------
+-- 16. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo
