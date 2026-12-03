@@ -972,7 +972,12 @@ function caricaLogo(){
         const blob = await r.blob(); if(!/^image\//.test(blob.type)) continue;
         const url = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(blob); });
         const dim = await new Promise(ok => { const im = new Image(); im.onload = () => ok({w: im.naturalWidth, h: im.naturalHeight}); im.onerror = () => ok(null); im.src = url; });
-        if(dim){ LOGO = {url, ...dim}; return LOGO; }
+        if(dim){
+          LOGO = {url, ...dim, piccolo: url};
+          // copia ridotta (240 px di altezza) per PDF e Word: file leggeri, stampa comunque nitida
+          try{ const h = Math.min(240, dim.h), w = Math.round(h * dim.w / dim.h), im = new Image(); im.src = url; await im.decode(); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(im, 0, 0, w, h); LOGO.piccolo = cv.toDataURL('image/png'); }catch(e){}
+          return LOGO;
+        }
       }catch(e){}
     }
     return null;
@@ -1065,7 +1070,7 @@ async function pdfBollettino(j){
   doc.setProperties({title: `Bollettino ${j.id}`});
   const logo = await caricaLogo();
   let xT = M;
-  if(logo){ const hL = 20, wL = hL * logo.w / logo.h; try{ doc.addImage(logo.url, 'PNG', M, 12, wL, hL); xT = M + wL + 4; }catch(e){} }
+  if(logo){ const hL = 20, wL = hL * logo.w / logo.h; try{ doc.addImage(logo.piccolo || logo.url, 'PNG', M, 12, wL, hL, undefined, 'FAST'); xT = M + wL + 4; }catch(e){} }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(0, 128, 58); doc.text(pdfTxt(DITTA.nome), xT, 17);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(95); doc.text(pdfTxt(DITTA.riga2), xT, 21.5);
   doc.text(pdfTxt(DITTA.indirizzo), xT, 26); doc.text(pdfTxt(DITTA.contatti), xT, 30.2);
@@ -1150,7 +1155,7 @@ async function docxBollettino(j){
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   zip.file('word/document.xml', docXml);
   if(logo){
-    zip.file('word/media/logo.png', logo.url.split(',')[1], {base64:true});
+    zip.file('word/media/logo.png', (logo.piccolo || logo.url).split(',')[1], {base64:true});
     zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>');
   }
   return zip.generateAsync({type:'blob', mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
