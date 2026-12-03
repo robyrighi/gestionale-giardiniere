@@ -1736,10 +1736,55 @@ revoke execute on function public.crea_fattura(text[], date, text) from public, 
 grant execute on function public.crea_fattura(text[], date, text) to authenticated;
 
 -- ---------------------------------------------------------------------
+-- 20. Sicurezza degli account
+-- ---------------------------------------------------------------------
+-- 20a. Un account creato fuori dalla funzione dell'amministratore (es. registrazione
+--      pubblica lasciata aperta per errore) nasce DISATTIVATO e senza accesso ai dati.
+--      La funzione gestione-utenti mette app_metadata.creato_da_admin = true,
+--      che un utente non puo' impostare da solo.
+create or replace function public.trg_nuovo_utente()
+returns trigger language plpgsql security definer set search_path = public
+as $$
+begin
+  insert into public.profili (id, nome, cognome, username, attivo)
+  values (
+    new.id,
+    coalesce(nullif(new.raw_user_meta_data ->> 'nome', ''), split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data ->> 'cognome', ''),
+    lower(split_part(new.email, '@', 1)),
+    coalesce((new.raw_app_meta_data ->> 'creato_da_admin')::boolean, false)
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+-- 20b. Email (= nome utente) e telefono dell'account non si cambiano dall'app:
+--      solo dal database (postgres / supabase_admin).
+create or replace function public.trg_blocca_cambio_email()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if current_user in ('postgres', 'supabase_admin') then return new; end if;
+  if new.email is distinct from old.email
+     or coalesce(new.email_change, '') is distinct from coalesce(old.email_change, '')
+     or new.phone is distinct from old.phone
+     or coalesce(new.phone_change, '') is distinct from coalesce(old.phone_change, '') then
+    raise exception 'Il nome utente si cambia solo dal database' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+create trigger blocca_cambio_email before update of email, email_change, phone, phone_change on auth.users
+for each row execute function public.trg_blocca_cambio_email();
+revoke execute on function public.trg_blocca_cambio_email() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
 -- 17. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:
 --   email: <username>@utenti.gestionale-giardiniere.ch, password a scelta, "Auto Confirm User" attivo
 -- poi:
--- update public.profili set ruolo = 'admin', nome = 'Nome', cognome = 'Cognome'
+-- (gli account creati dalla dashboard nascono disattivati: attivo = true li abilita)
+-- update public.profili set ruolo = 'admin', attivo = true, nome = 'Nome', cognome = 'Cognome'
 -- where username = '<username>';

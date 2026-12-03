@@ -1,5 +1,5 @@
 // supabase/functions/gestione-utenti/index.ts
-// Edge Function gia' pubblicata sul progetto gestionale-giardiniere (versione 2).
+// Edge Function gia' pubblicata sul progetto gestionale-giardiniere (versione 3).
 //
 // Gestione utenti del Gestionale Giardiniere.
 // Solo l'amministratore puo' chiamarla (con 2FA attivo, se l'interruttore richiedi_2fa e' acceso).
@@ -25,18 +25,36 @@ const DOMINIO = "utenti.gestionale-giardiniere.ch";
 const RUOLI = ["admin", "operaio", "amministrazione"];
 const MIN_PASSWORD = 10;
 
+// Solo le pagine dell'app possono chiamarla dal browser
+const ORIGINI = ["https://robyrighi.github.io", "http://localhost:8000", "http://127.0.0.1:8000"];
+
 const cors = {
-  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Origin": ORIGINI[0],
+  "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+let origine = ORIGINI[0];
 function risposta(status: number, body: unknown) {
-  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Access-Control-Allow-Origin": origine, "Content-Type": "application/json" } });
+}
+
+// Password: almeno 10 caratteri, con lettere e cifre, non uguale al nome utente
+function passwordDebole(password: string, username = ""): string | null {
+  if (password.length < MIN_PASSWORD) return `La password deve avere almeno ${MIN_PASSWORD} caratteri.`;
+  if (password.length > 72) return "La password puo' avere al massimo 72 caratteri.";
+  if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) return "La password deve contenere lettere e cifre.";
+  if (username && password.toLowerCase().includes(username)) return "La password non deve contenere il nome utente.";
+  if (/^(.)\1+$/.test(password)) return "Password troppo semplice.";
+  return null;
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  const o = req.headers.get("Origin");
+  origine = o && ORIGINI.includes(o) ? o : ORIGINI[0];
+  if (o && !ORIGINI.includes(o)) return risposta(403, { errore: "Origine non consentita" });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: { ...cors, "Access-Control-Allow-Origin": origine } });
   if (req.method !== "POST") return risposta(405, { errore: "Metodo non consentito" });
 
   const url = Deno.env.get("SUPABASE_URL")!;
@@ -68,7 +86,8 @@ Deno.serve(async (req: Request) => {
       const tariffa = body.tariffa === undefined || body.tariffa === null || body.tariffa === "" ? null : Number(body.tariffa);
 
       if (!/^[a-z0-9._-]{3,30}$/.test(username)) return risposta(400, { errore: "Nome utente: da 3 a 30 caratteri tra lettere minuscole, cifre, punto, trattino." });
-      if (password.length < MIN_PASSWORD) return risposta(400, { errore: `La password deve avere almeno ${MIN_PASSWORD} caratteri.` });
+      const debole = passwordDebole(password, username);
+      if (debole) return risposta(400, { errore: debole });
       if (!nome) return risposta(400, { errore: "Inserisci il nome." });
       if (!RUOLI.includes(ruolo)) return risposta(400, { errore: "Ruolo non valido." });
       if (!/^#[0-9a-fA-F]{6}$/.test(colore)) return risposta(400, { errore: "Colore non valido (formato #RRGGBB)." });
@@ -79,13 +98,14 @@ Deno.serve(async (req: Request) => {
         password,
         email_confirm: true,
         user_metadata: { nome, cognome },
+        app_metadata: { creato_da_admin: true },   // senza questo il profilo nasce disattivato
       });
       if (error) {
         const msg = /already|registered|exists/i.test(error.message) ? "Nome utente gia' in uso." : `Creazione non riuscita: ${error.message}`;
         return risposta(409, { errore: msg });
       }
       const id = creato.user!.id;
-      const { error: errProf } = await admin.from("profili").update({ ruolo, colore, nome, cognome, username }).eq("id", id);
+      const { error: errProf } = await admin.from("profili").update({ ruolo, colore, nome, cognome, username, attivo: true }).eq("id", id);
       if (errProf) {
         await admin.auth.admin.deleteUser(id);
         return risposta(500, { errore: `Profilo non salvato: ${errProf.message}` });
@@ -101,7 +121,9 @@ Deno.serve(async (req: Request) => {
 
     if (azione === "password") {
       const password = String(body.password ?? "");
-      if (password.length < MIN_PASSWORD) return risposta(400, { errore: `La password deve avere almeno ${MIN_PASSWORD} caratteri.` });
+      const { data: prof } = await admin.from("profili").select("username").eq("id", userId).maybeSingle();
+      const debole = passwordDebole(password, prof?.username ?? "");
+      if (debole) return risposta(400, { errore: debole });
       // Autorizzazione monouso valida 60 secondi, consumata dal trigger sul database
       const { error: errAut } = await admin.from("password_autorizzazioni")
         .upsert({ user_id: userId, valido_fino: new Date(Date.now() + 60_000).toISOString() });
@@ -131,6 +153,7 @@ Deno.serve(async (req: Request) => {
 
     return risposta(400, { errore: "Azione sconosciuta." });
   } catch (e) {
-    return risposta(500, { errore: `Errore interno: ${(e as Error).message}` });
+    console.error(e);
+    return risposta(500, { errore: "Errore interno." });
   }
 });
