@@ -2001,6 +2001,30 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- 22. L'amministratore puo' approvare un bollettino anche se il lavoro non era ancora chiuso:
+--     l'approvazione lo segna come completato. Serve almeno una registrazione di ore.
+-- ---------------------------------------------------------------------
+create or replace function public.approva_bollettino(p_lavoro_id text, p_approva boolean default true)
+returns void language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.fn_admin() then
+    raise exception 'Solo l''amministratore puo'' approvare i bollettini';
+  end if;
+  if p_approva then
+    if not exists (select 1 from public.lavori where id = p_lavoro_id) then raise exception 'Lavoro inesistente'; end if;
+    if not exists (select 1 from public.registrazioni where lavoro_id = p_lavoro_id) then
+      raise exception 'Nessuna ora registrata: aggiungi le ore prima di approvare';
+    end if;
+    update public.lavori set stato = 'completato' where id = p_lavoro_id and stato <> 'completato';
+    update public.lavori set approvato_da = auth.uid(), approvato_il = now() where id = p_lavoro_id;
+  else
+    update public.lavori set approvato_da = null, approvato_il = null where id = p_lavoro_id;
+  end if;
+end;
+$$;
+
+-- ---------------------------------------------------------------------
 -- 17. Primo amministratore (dopo aver creato l'utente in Authentication)
 -- ---------------------------------------------------------------------
 -- Dashboard Supabase > Authentication > Users > Add user > Create new user:

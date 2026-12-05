@@ -695,11 +695,11 @@ function verificaOre(j){
     const c = dayCalc(r.op, r.data), diff = c.work - c.boll, senza = !c.ts.length, flag = !senza && !c.open && Math.abs(diff)>=30;
     if(flag || senza) daGuardare++;
     const note = [senza?'<span class="pill warn">nessuna timbratura</span>':'', flag?'<span class="pill warn">da verificare</span>':'', c.corr?'<span class="pill corr">timbr. corretta</span>':'', (r.mod||[]).length?'<span class="pill corr">modificata</span>':''].join(' ');
-    return `<tr class="${flag||senza?'flag':''}"><td>${GG[dow(r.data)]} ${fmtShort(r.data)}</td><td>${esc(uname(r.op))}</td><td class="n">${hm(r.min)}</td><td class="n">${senza?'–':hm(c.work)}</td><td class="n">${hm(c.boll)}</td><td class="n"><b>${senza||c.open?'–':(diff>0?'+':'')+hm(diff)}</b></td><td>${note}</td><td class="n">${j.fatt?'':`<button class="btn sm" data-act="editreg" data-i="${i}">Modifica</button>`}</td></tr>`;
+    return `<tr class="${flag||senza?'flag':''}"><td><b>${esc(uname(r.op))}</b><br><span class="muted" style="font-size:13px">${GG[dow(r.data)]} ${fmtShort(r.data)}</span>${j.fatt?'':`<div class="row tight" style="margin-top:4px"><button class="btn sm" data-act="editreg" data-i="${i}">Modifica</button><button class="btn sm danger-text" data-act="delreg" data-i="${i}">Elimina</button></div>`}</td><td class="n">${hm(r.min)}</td><td class="n">${senza?'–':hm(c.work)}</td><td class="n">${hm(c.boll)}</td><td class="n"><b>${senza||c.open?'–':(diff>0?'+':'')+hm(diff)}</b></td><td>${note}</td></tr>`;
   }).join('');
   return `<section class="box"><h3>Verifica ore</h3>
-  <p class="muted" style="margin:0;font-size:13px">Per ogni operaio e giorno: ore scritte su questo lavoro, ore timbrate quel giorno e ore scritte in totale quel giorno (tutti i lavori). La differenza confronta timbrate e scritte nel giorno.</p>
-  <div class="tbl-wrap"><table><thead><tr><th>Giorno</th><th>Operaio</th><th class="n">Qui</th><th class="n">Timbrate</th><th class="n">Scritte nel giorno</th><th class="n">Diff.</th><th>Note</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+  <p class="muted" style="margin:0;font-size:13px">Per ogni operaio e giorno: ore scritte qui, ore timbrate e ore scritte in totale quel giorno (tutti i lavori). Con Modifica ed Elimina correggi direttamente; poi approva.</p>
+  <div class="tbl-wrap"><table><thead><tr><th>Operaio e giorno</th><th class="n">Qui</th><th class="n">Timbr.</th><th class="n">Tot. giorno</th><th class="n">Diff.</th><th>Note</th></tr></thead><tbody>${body}</tbody></table></div>
   <p style="margin:0;font-size:13.5px">Stima ${hm(stima)} h · registrate ${hm(tot)} h${stima?` (<b>${sc>0?'+':''}${sc}%</b>)`:''}${Math.abs(sc)>=25?' <span class="pill warn">molto diversa dalla stima</span>':''}</p>
   ${daGuardare ? `<div class="warnbox">${daGuardare===1?'1 riga da guardare':daGuardare+' righe da guardare'} prima di approvare.</div>` : '<div class="okbox">Ore coerenti con le timbrature.</div>'}</section>`;
 }
@@ -755,7 +755,8 @@ function approvalBox(j){
   if(role()==='amministrazione' && !j.appr) return '<div class="warnbox"><b>Non ancora approvato.</b> Solo consultazione: il bollettino si potrà scaricare e fatturare dopo l\'approvazione dell\'amministratore.</div>';
   if(role()!=='admin') return j.appr ? `<div class="okbox">Approvato dall'amministratore il ${fmtD(j.appr)}.</div>` : '';
   if(j.appr) return `<section class="box" style="border-color:var(--ok)"><p style="margin:0"><b>Approvato il ${fmtD(j.appr)}.</b> L'amministrazione lo vede e può scaricarlo. Se cambiano ore o macchinari, l'approvazione decade.</p><div><button class="btn sm danger-text" data-act="appr" data-id="${esc(j.id)}" data-v="0">Ritira approvazione</button></div></section>`;
-  if(j.stato!=='completato') return '<div class="warnbox">Il lavoro non è ancora completato: il bollettino si potrà approvare quando sarà chiuso.</div>';
+  if(!j.regs.length) return '<div class="warnbox">Nessuna ora registrata: aggiungi le ore prima di approvare.</div>';
+  if(j.stato!=='completato') return `<section class="box" style="border-color:var(--warn)"><p style="margin:0"><b>Lavoro non ancora chiuso</b> (${STATI[j.stato].toLowerCase()}). Controlla e correggi qui sotto: approvando, il lavoro viene segnato come completato e il bollettino passa all'amministrazione.</p><div><button class="btn primary" data-act="appr" data-id="${esc(j.id)}" data-v="1">Completa e approva</button></div></section>`;
   return `<section class="box" style="border-color:var(--warn)"><p style="margin:0"><b>Da controllare.</b> Verifica ore, macchinari e trasferta: dopo l'approvazione il bollettino passa all'amministrazione.</p><div><button class="btn primary" data-act="appr" data-id="${esc(j.id)}" data-v="1">Approva bollettino</button></div></section>`;
 }
 function resRows(y=st.ry, m=st.rm){
@@ -880,6 +881,23 @@ const head = (small, title) => `<div class="d-head"><div>${small?`<p class="jid-
 function macMin(row){ const h = parseInt(row.querySelector('.mh').value || '0', 10), m = parseInt(row.querySelector('.mm').value || '0', 10); return (isNaN(h)?0:h)*60 + (isNaN(m)?0:m); }
 function macRow(sel='', min=''){ return `<div class="macrow"><select name="mac" aria-label="Macchinario">${S.mac.map(m=>`<option value="${m.id}" ${m.id===sel?'selected':''}>${esc(m.nome)}</option>`).join('')}</select><input class="mh" type="number" min="0" max="16" placeholder="ore" value="${min!==''?Math.floor(min/60):''}" inputmode="numeric" aria-label="Ore di uso"><span class="muted">h</span><input class="mm" type="number" min="0" max="55" step="5" placeholder="min" value="${min!==''?min%60:''}" inputmode="numeric" aria-label="Minuti di uso"><span class="muted">min</span><button type="button" class="icon-btn" data-act="rmmac" aria-label="Rimuovi macchinario">×</button></div>`; }
 
+function regFormHtml(j, titolo='Registra lavoro', conChiudi=true){
+  const r = role(), admin = r==='admin', days = jobDays(j), dayDefault = days.includes(TODAY) ? TODAY : days[0];
+  const regOps = admin || isCapo(st.uid) ? j.ops : [st.uid];
+  return `<form id="regform" class="box" data-id="${esc(j.id)}">
+    <h3>${titolo}</h3>
+    <div class="field" style="max-width:260px"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
+    <div class="field"><span class="lbl">Tempo di lavoro di ciascuno</span>
+      <p class="muted" style="margin:0;font-size:13px">Ognuno ha il suo tempo: può essere diverso (arrivato dopo, passato su un altro cantiere). Lascia vuoto chi quel giorno non c'era.</p>
+      <div class="oprows">${regOps.map(o=>`<div class="oprow" data-op="${o}" style="--c:${color(o)}"><span class="opname"><i></i>${esc(uname(o))} <small>${esc(qualNome(user(o)?.q))}</small></span><div class="row tight"><input class="oh" type="number" min="0" max="16" placeholder="ore" inputmode="numeric" aria-label="Ore di ${esc(uname(o))}"><span>h</span><input class="om" type="number" min="0" max="59" step="5" placeholder="min" inputmode="numeric" aria-label="Minuti di ${esc(uname(o))}"><span>min</span></div></div>`).join('')}</div>
+      ${!admin && !isCapo(st.uid) && j.ops.length>1 ? '<p class="muted" style="margin:0;font-size:13px">Il tempo dei colleghi lo inseriscono loro o il giardiniere capo.</p>' : ''}
+    </div>
+    <div class="field"><span class="lbl">Macchinari usati${admin?'':' (senza prezzi)'}</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
+    ${trasfTipo(j)==='nessuna' ? '' : `<div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta${trasfTipo(j)==='forfait'?' (forfait)':''}</label>${trasfTipo(j)==='km' ? '<div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div>' : ''}</div>`}
+    <p class="err" id="rf-err" hidden></p>
+    <div class="row"><button class="btn${conChiudi?'':' primary'}" type="submit" value="salva">Salva</button>${conChiudi?'<button class="btn primary" type="submit" value="chiudi">Salva e chiudi lavoro</button>':''}</div>
+  </form>`;
+}
 function drawerJob(j){
   const r = role(), cl = cliente(j), days = jobDays(j), admin = r==='admin';
   const canReg = !j.fatt && (admin || (r==='operaio' && j.ops.includes(st.uid) && lavoroAperto(j)));
@@ -917,19 +935,7 @@ function drawerJob(j){
     </tbody><tfoot><tr><td>Totale CHF</td><td class="n">${chf(c.tot)}</td></tr></tfoot></table></div>
     <div><button class="btn" data-act="boll" data-id="${esc(j.id)}">Verifica ore e bollettino</button></div></section>`:''}
   ${!admin && j.ops.includes(st.uid) && !lavoroAperto(j) ? `<div class="warnbox">Lavoro ${j.appr?'approvato':'completato'}: ore, macchinari e trasferta li può modificare solo l'amministratore.</div>` : ''}
-  ${canReg && st.drawer.edit==null && st.drawer.del==null ?`<form id="regform" class="box" data-id="${esc(j.id)}">
-    <h3>Registra lavoro</h3>
-    <div class="field" style="max-width:260px"><label for="rf-data">Giorno</label><select id="rf-data">${days.map(d=>`<option value="${d}" ${d===dayDefault?'selected':''}>${GG[dow(d)]} ${fmtD(d)}</option>`).join('')}</select></div>
-    <div class="field"><span class="lbl">Tempo di lavoro di ciascuno</span>
-      <p class="muted" style="margin:0;font-size:13px">Ognuno ha il suo tempo: può essere diverso (arrivato dopo, passato su un altro cantiere). Lascia vuoto chi quel giorno non c'era.</p>
-      <div class="oprows">${regOps.map(o=>`<div class="oprow" data-op="${o}" style="--c:${color(o)}"><span class="opname"><i></i>${esc(uname(o))} <small>${esc(qualNome(user(o)?.q))}</small></span><div class="row tight"><input class="oh" type="number" min="0" max="16" placeholder="ore" inputmode="numeric" aria-label="Ore di ${esc(uname(o))}"><span>h</span><input class="om" type="number" min="0" max="59" step="5" placeholder="min" inputmode="numeric" aria-label="Minuti di ${esc(uname(o))}"><span>min</span></div></div>`).join('')}</div>
-      ${!admin && !isCapo(st.uid) && j.ops.length>1 ? '<p class="muted" style="margin:0;font-size:13px">Il tempo dei colleghi lo inseriscono loro o il giardiniere capo.</p>' : ''}
-    </div>
-    <div class="field"><span class="lbl">Macchinari usati${admin?'':' (senza prezzi)'}</span><div id="macrows" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn dashed" data-act="addmac">+ Aggiungi macchinario</button></div>
-    ${trasfTipo(j)==='nessuna' ? '' : `<div class="field tr-field"><label class="check" for="rf-tr"><input type="checkbox" id="rf-tr"> Trasferta${trasfTipo(j)==='forfait'?' (forfait)':''}</label>${trasfTipo(j)==='km' ? '<div class="row tight" id="rf-km-row" hidden><input id="rf-km" type="number" min="0" placeholder="km" inputmode="numeric" aria-label="Chilometri"><span>km andata e ritorno</span></div>' : ''}</div>`}
-    <p class="err" id="rf-err" hidden></p>
-    <div class="row"><button class="btn" type="submit" value="salva">Salva</button><button class="btn primary" type="submit" value="chiudi">Salva e chiudi lavoro</button></div>
-  </form>`:''}
+  ${canReg && st.drawer.edit==null && st.drawer.del==null ? regFormHtml(j) : ''}
   ${admin && !j.fatt ? (st.drawer.confirmDel
     ? `<section class="box" style="border-color:var(--warn)"><p style="margin:0"><b>Eliminare ${esc(j.id)}?</b> Vengono cancellate anche ${regs.length===1?'la registrazione di ore':`le ${regs.length} registrazioni di ore`} collegate. L'operazione non si può annullare.</p><div class="row"><button class="btn danger" data-act="del" data-id="${esc(j.id)}">Elimina definitivamente</button><button class="btn" data-act="delno">Annulla</button></div></section>`
     : `<div><button class="btn sm danger-text" data-act="delask">Elimina lavoro</button></div>`) : ''}`;
@@ -1094,6 +1100,10 @@ function drawerBoll(j){
   ${IN_ANTEPRIMA && !(role()==='amministrazione' && !j.appr) ? '<p class="hint" style="margin:0">Nell\'anteprima di Claude stampa e download sono bloccati: provali sulla versione pubblicata su GitHub.</p>' : ''}
   ${admin && j.regs.length ? verificaOre(j) : ''}
   ${admin && !j.fatt && ed!=null && j.regs[ed] ? editRegForm(j, ed) : ''}
+  ${admin && !j.fatt && st.drawer.del!=null && j.regs[st.drawer.del] ? deleteBox(j, st.drawer.del) : ''}
+  ${admin && !j.fatt && ed==null && st.drawer.del==null ? `<details class="corr" ${j.regs.length?'':'open'}><summary>Aggiungi ore mancanti</summary>${regFormHtml(j, 'Aggiungi o sostituisci le ore di un giorno', false)}</details>` : ''}
+  ${admin && !j.fatt ? extraBox(j) : ''}
+  ${admin && !j.fatt && !j.appr && j.regs.length && ed==null && st.drawer.del==null ? `<div class="row"><button class="btn primary" data-act="appr" data-id="${esc(j.id)}" data-v="1">${j.stato==='completato' ? 'Approva bollettino' : 'Completa e approva'}</button><span class="muted" style="align-self:center;font-size:13px">dopo le correzioni</span></div>` : ''}
   ${paperHtml(j)}`;
 }
 
@@ -1696,7 +1706,7 @@ document.addEventListener('click', e => {
     case 'editno': st.drawer.edit = null; renderDrawer(); break;
     case 'appr': {
       const j = findJob(a.dataset.id); if(!j || role()!=='admin' || j.fatt) break;
-      if(a.dataset.v==='1'){ if(j.stato!=='completato'){ toast('Si possono approvare solo lavori completati'); break; } j.appr = TODAY; }
+      if(a.dataset.v==='1'){ if(!j.regs.length){ toast('Nessuna ora registrata'); break; } j.stato = 'completato'; j.appr = TODAY; }
       else delete j.appr;
       save(); render(); toast(a.dataset.v==='1' ? 'Bollettino approvato: ora lo vede l\'amministrazione' : 'Approvazione ritirata'); break; }
     case 'bvai': {
